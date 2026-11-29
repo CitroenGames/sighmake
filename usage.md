@@ -286,6 +286,16 @@ MSBuild expressions containing `$(` or `%(` are preserved rather than resolved
 as filesystem paths. They are primarily useful with the `vcxproj` generator and
 may have no meaning in Make or CMake output.
 
+#### Long paths on Windows
+
+sighmake reads buildscripts, expands wildcards and writes generated files whose
+paths are longer than 260 characters (`MAX_PATH`) on Windows, without the
+`LongPathsEnabled` system setting: internally it switches long paths to the
+extended-length form. Generated projects still contain normal relative paths.
+The working directory itself must stay within the Windows limit for the current
+directory (just under `MAX_PATH`). The tools that later build the
+generated projects (MSBuild, the compiler) have their own path limits.
+
 ### Includes
 
 Use `include` for a shared settings fragment:

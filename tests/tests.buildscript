@@ -29,6 +29,7 @@ sources = {
     test_android_features.cpp
     test_output_manifest.cpp
     test_target_arch.cpp
+    test_long_paths.cpp
 }
 
 # Source files under test (exclude main.cpp to avoid duplicate main)
@@ -64,6 +65,14 @@ multiprocessor = true
 subsystem = Console
 libs[Win32] = advapi32.lib, winhttp.lib
 libs[x64] = advapi32.lib, winhttp.lib
+
+# Windows manifest: longPathAware, like sighmake itself
+if (windows) {
+manifest_additional_files[Debug|Win32] = ..\src\sighmake.manifest
+manifest_additional_files[Release|Win32] = ..\src\sighmake.manifest
+manifest_additional_files[Debug|x64] = ..\src\sighmake.manifest
+manifest_additional_files[Release|x64] = ..\src\sighmake.manifest
+}
 
 # Output directories
 outdir[Debug|Win32] = .\build\bin\Debug

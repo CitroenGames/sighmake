@@ -169,7 +169,7 @@ int main(int argc, char* argv[]) {
 
         if (format == "vpc") {
             // Convert VPC to buildscript
-            if (!fs::exists(input_file)) {
+            if (!fsio::exists(input_file)) {
                 std::cerr << "Error: VPC file not found: " << input_file << "\n";
                 return 1;
             }
@@ -411,20 +411,20 @@ int main(int argc, char* argv[]) {
     }
 
     // Check if input file exists
-    if (!fs::exists(buildscript_path)) {
+    if (!fsio::exists(buildscript_path)) {
         std::cerr << "Error: Input file not found: " << buildscript_path << "\n";
         return 1;
     }
 
-    if (fs::is_directory(buildscript_path)) {
+    if (fsio::is_directory(buildscript_path)) {
         std::cerr << "Error: Input is a directory, not a file: " << buildscript_path << "\n";
         return 1;
     }
 
     // Create output directory if it doesn't exist
-    if (!output_dir.empty() && !fs::exists(output_dir)) {
+    if (!output_dir.empty() && !fsio::exists(output_dir)) {
         try {
-            fs::create_directories(output_dir);
+            fsio::create_directories(output_dir);
         } catch (const std::exception& e) {
             std::cerr << "Error: Failed to create output directory: " << e.what() << "\n";
             return 1;

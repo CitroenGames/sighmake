@@ -363,7 +363,7 @@ void read_inherited_sheets(const std::string& sheet_list, const fs::path& base_d
 
 void read_vsprops_file(const fs::path& filepath, VspropsSettings& out, int depth) {
     pugi::xml_document doc;
-    if (!doc.load_file(filepath.string().c_str())) {
+    if (!doc.load_file(fsio::io(filepath).c_str())) {
         std::cerr << "Warning: Failed to load property sheet: " << filepath.string() << std::endl;
         return;
     }
@@ -595,7 +595,7 @@ Project VcprojReader::read_vcproj(const std::string& filepath) {
     Project project;
     pugi::xml_document doc;
 
-    pugi::xml_parse_result result = doc.load_file(filepath.c_str());
+    pugi::xml_parse_result result = doc.load_file(fsio::io(filepath).c_str());
     if (!result) {
         throw std::runtime_error("Failed to parse vcproj: " + std::string(result.description()));
     }

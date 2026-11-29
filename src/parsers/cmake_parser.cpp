@@ -155,7 +155,7 @@ namespace {
 }
 
 Solution CMakeParser::parse(const std::string& filepath) {
-    std::ifstream file(filepath);
+    std::ifstream file(fsio::io(filepath));
     if (!file.is_open()) {
         throw std::runtime_error("Cannot open CMakeLists.txt: " + filepath);
     }
@@ -599,7 +599,7 @@ void CMakeParser::handle_add_subdirectory(const std::vector<std::string>& args, 
 
     // Look for CMakeLists.txt in the subdirectory
     fs::path cmakelists_path = subdir_path / "CMakeLists.txt";
-    if (!fs::exists(cmakelists_path)) {
+    if (!fsio::exists(cmakelists_path)) {
         std::cerr << "Warning: " << cmakelists_path << " not found in add_subdirectory call.\n";
         return;
     }
@@ -630,7 +630,7 @@ void CMakeParser::handle_add_subdirectory(const std::vector<std::string>& args, 
 
     // Read and parse
     try {
-        std::ifstream file(cmakelists_path);
+        std::ifstream file(fsio::io(cmakelists_path));
         if (!file.is_open()) return;
 
         std::stringstream buffer;
@@ -1047,7 +1047,7 @@ void CMakeParser::handle_find_path(const std::vector<std::string>& args, ParseSt
             while(std::getline(ss, hint, ';')) {
                  fs::path p(hint);
                  if (p.is_relative()) p = fs::path(state.base_path) / p;
-                 if (fs::exists(p)) {
+                 if (fsio::exists(p)) {
                      path = p.string();
                      break;
                  }
@@ -1573,18 +1573,18 @@ void CMakeParser::handle_include(const std::vector<std::string>& args, ParseStat
             while (std::getline(dirs, dir, ';')) {
                 if (dir.empty()) continue;
                 fs::path candidate = fs::path(dir) / (name + ".cmake");
-                if (fs::is_regular_file(candidate)) { file = candidate; break; }
+                if (fsio::is_regular_file(candidate)) { file = candidate; break; }
             }
         }
     }
     std::error_code ec;
-    if (file.empty() || !fs::is_regular_file(file, ec)) {
+    if (file.empty() || !fsio::is_regular_file(file, ec)) {
         for (size_t i = 1; i + 1 < args.size(); ++i) {
             if (args[i] == "RESULT_VARIABLE") state.variables[args[i + 1]] = "NOTFOUND";
         }
         return;
     }
-    std::ifstream in(file);
+    std::ifstream in(fsio::io(file));
     if (!in) return;
     std::stringstream buffer;
     buffer << in.rdbuf();
@@ -1659,20 +1659,20 @@ void CMakeParser::handle_file(const std::vector<std::string>& args, ParseState& 
 #else
                 std::regex re(regex_str);
 #endif
-                if (fs::exists(base_search_path)) {
+                if (fsio::exists(base_search_path)) {
                     if (recursive) {
-                        for (const auto& entry : fs::recursive_directory_iterator(base_search_path)) {
+                        for (const auto& entry : fs::recursive_directory_iterator(fsio::io(base_search_path))) {
                             if (entry.is_regular_file()) {
                                 if (std::regex_match(entry.path().filename().string(), re)) {
-                                    found_files.push_back(entry.path().string());
+                                    found_files.push_back(fsio::logical(entry.path()).string());
                                 }
                             }
                         }
                     } else {
-                         for (const auto& entry : fs::directory_iterator(base_search_path)) {
+                         for (const auto& entry : fs::directory_iterator(fsio::io(base_search_path))) {
                             if (entry.is_regular_file()) {
                                 if (std::regex_match(entry.path().filename().string(), re)) {
-                                    found_files.push_back(entry.path().string());
+                                    found_files.push_back(fsio::logical(entry.path()).string());
                                 }
                             }
                         }
@@ -1693,7 +1693,7 @@ void CMakeParser::handle_file(const std::vector<std::string>& args, ParseState& 
             } else {
                 fs::path base(relative_to);
                 if (base.is_relative()) base = fs::path(state.base_path) / base;
-                result += fs::relative(fs::path(f), base).generic_string();
+                result += fsio::relative(fs::path(f), base).generic_string();
             }
         }
         state.variables[out_var] = result;
@@ -1800,14 +1800,14 @@ std::vector<std::string> CMakeParser::expand_glob(const std::string& pattern, co
 
     try {
         fs::path search_dir = fs::path(base_path) / dir;
-        if (fs::exists(search_dir) && fs::is_directory(search_dir)) {
+        if (fsio::exists(search_dir) && fsio::is_directory(search_dir)) {
             if (recursive) {
-                for (const auto& entry : fs::recursive_directory_iterator(search_dir)) {
+                for (const auto& entry : fs::recursive_directory_iterator(fsio::io(search_dir))) {
                     if (entry.is_regular_file()) {
                         std::string filename = entry.path().filename().string();
                         if (std::regex_match(filename, re)) {
                             // Make path relative to base_path
-                            std::string rel_path = fs::relative(entry.path(), base_path).string();
+                            std::string rel_path = fsio::relative(fsio::logical(entry.path()), base_path).string();
                             // Normalize path separators to forward slashes (CMake convention)
                             std::replace(rel_path.begin(), rel_path.end(), '\\', '/');
                             result.push_back(rel_path);
@@ -1815,12 +1815,12 @@ std::vector<std::string> CMakeParser::expand_glob(const std::string& pattern, co
                     }
                 }
             } else {
-                for (const auto& entry : fs::directory_iterator(search_dir)) {
+                for (const auto& entry : fs::directory_iterator(fsio::io(search_dir))) {
                     if (entry.is_regular_file()) {
                         std::string filename = entry.path().filename().string();
                         if (std::regex_match(filename, re)) {
                             // Make path relative to base_path
-                            std::string rel_path = fs::relative(entry.path(), base_path).string();
+                            std::string rel_path = fsio::relative(fsio::logical(entry.path()), base_path).string();
                             // Normalize path separators to forward slashes (CMake convention)
                             std::replace(rel_path.begin(), rel_path.end(), '\\', '/');
                             result.push_back(rel_path);

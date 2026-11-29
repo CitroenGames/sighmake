@@ -46,7 +46,7 @@ std::string VpcParser::resolve_path(const std::string& path, const std::string& 
 
     try {
         // Normalize the path (resolve . and ..)
-        resolved = fs::weakly_canonical(resolved);
+        resolved = fsio::weakly_canonical(resolved);
     } catch (...) {
         // If weakly_canonical fails, just use the combined path
     }
@@ -509,13 +509,13 @@ void VpcParser::process_include(const std::string& path, ParseState& state) {
     }
 
     // Check if file exists
-    if (!fs::exists(abs_path)) {
+    if (!fsio::exists(abs_path)) {
         parse_warning("Include file not found: " + abs_path, state);
         return;
     }
 
     // Read file content
-    std::ifstream file(abs_path);
+    std::ifstream file(fsio::io(abs_path));
     if (!file.is_open()) {
         parse_warning("Cannot open include file: " + abs_path, state);
         return;
@@ -1406,7 +1406,7 @@ void VpcParser::finalize_solution(ParseState& state) {
 
 Solution VpcParser::parse(const std::string& filepath) {
     // Read file content
-    std::ifstream file(filepath);
+    std::ifstream file(fsio::io(filepath));
     if (!file.is_open()) {
         throw std::runtime_error("Cannot open VPC file: " + filepath);
     }

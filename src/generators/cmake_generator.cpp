@@ -185,7 +185,7 @@ std::string CMakeGenerator::compute_relative_path(const std::string& path, const
     try {
         fs::path abs_target = fs::absolute(path).lexically_normal();
         fs::path abs_base = fs::absolute(base_dir).lexically_normal();
-        fs::path rel_path = fs::relative(abs_target, abs_base);
+        fs::path rel_path = fsio::relative(abs_target, abs_base);
         return to_cmake_path(rel_path.string());
     } catch (...) {
         return to_cmake_path(path);
@@ -1244,7 +1244,7 @@ void CMakeGenerator::write_pch_settings(std::ostream& out, const Project& projec
     for (const auto& dir : search_dirs) {
         std::error_code ec;
         fs::path candidate = dir / pch_header;
-        if (fs::is_regular_file(candidate, ec)) {
+        if (fsio::is_regular_file(candidate, ec)) {
             pch_arg = cmake_arg(compute_relative_path(candidate.string(), project_dir));
             break;
         }
@@ -1611,7 +1611,7 @@ bool CMakeGenerator::generate_project_cmakelists(const Project& project, const S
                                                   const std::string& /*output_dir*/) {
     fs::path cmake_path = fs::path(project_dir) / "CMakeLists.txt";
 
-    std::ofstream out(cmake_path);
+    std::ofstream out(fsio::io(cmake_path));
     if (!out) {
         std::cerr << "Error: Failed to create " << cmake_path << "\n";
         return false;
@@ -1676,7 +1676,7 @@ bool CMakeGenerator::generate_project_cmakelists(const Project& project, const S
 bool CMakeGenerator::generate_root_cmakelists(const Solution& solution, const std::string& output_dir) {
     fs::path cmake_path = fs::path(output_dir) / "CMakeLists.txt";
 
-    std::ofstream out(cmake_path);
+    std::ofstream out(fsio::io(cmake_path));
     if (!out) {
         std::cerr << "Error: Failed to create " << cmake_path << "\n";
         return false;
@@ -1783,9 +1783,9 @@ bool CMakeGenerator::generate(Solution& solution, const std::string& output_dir)
         }
     }
     // Create output directory if needed
-    if (!output_dir.empty() && !fs::exists(output_dir)) {
+    if (!output_dir.empty() && !fsio::exists(output_dir)) {
         try {
-            fs::create_directories(output_dir);
+            fsio::create_directories(output_dir);
         } catch (const std::exception& e) {
             std::cerr << "Error: Failed to create output directory: " << e.what() << "\n";
             return false;
@@ -1800,9 +1800,9 @@ bool CMakeGenerator::generate(Solution& solution, const std::string& output_dir)
 
         // Create project subdirectory
         fs::path project_dir = fs::path(output_dir) / project.name;
-        if (!fs::exists(project_dir)) {
+        if (!fsio::exists(project_dir)) {
             try {
-                fs::create_directories(project_dir);
+                fsio::create_directories(project_dir);
             } catch (const std::exception& e) {
                 std::cerr << "Error: Failed to create directory for project " << project.name << ": " << e.what() << "\n";
                 return false;
