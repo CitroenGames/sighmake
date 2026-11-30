@@ -553,3 +553,78 @@ target_link_libraries(PUBLIC EngineCore)
     CHECK_FALSE(contains_substring(eit->second.link.additional_library_directories, "/opt/homebrew/lib"));
     CHECK_FALSE(contains(eit->second.cl_compile.preprocessor_definitions, "USE_SDL2"));
 }
+
+// ============================================================================
+// public_ldflags
+// ============================================================================
+
+TEST_CASE("public_ldflags reach the images that link a library, not static libraries", "[dependency_propagation]") {
+    BuildscriptParser parser;
+    auto sol = parser.parse_string(R"(
+[solution]
+name = Test
+configurations = Debug
+platforms = Win32
+
+[project:Backend]
+type = lib
+public_ldflags = /DELAYLOAD:driver.dll
+
+[project:Middle]
+type = lib
+target_link_libraries(PUBLIC Backend)
+
+[project:App]
+type = exe
+ldflags = /DELAYLOAD:driver.dll.mui /OWN
+target_link_libraries(PUBLIC Middle)
+
+[project:Both]
+type = exe
+target_link_libraries(PUBLIC Middle Backend)
+
+[project:Server]
+type = exe
+)");
+    const auto options = [&](const char* name) {
+        const auto* project = find_project(sol, name);
+        REQUIRE(project != nullptr);
+        auto it = project->configurations.find("Debug|Win32");
+        REQUIRE(it != project->configurations.end());
+        return it->second.link.additional_options;
+    };
+    CHECK(options("Backend").empty());
+    CHECK(options("Middle").empty());
+    // The own option that only shares a prefix does not count as the propagated one.
+    CHECK(options("App") == "/DELAYLOAD:driver.dll.mui /OWN /DELAYLOAD:driver.dll");
+    CHECK(options("Both") == "/DELAYLOAD:driver.dll");
+    CHECK(options("Server").empty());
+}
+
+TEST_CASE("public_ldflags do not cross a PRIVATE edge", "[dependency_propagation]") {
+    BuildscriptParser parser;
+    auto sol = parser.parse_string(R"(
+[solution]
+name = Test
+configurations = Debug
+platforms = Win32
+
+[project:Backend]
+type = lib
+public_link_options = /FROMBACKEND
+
+[project:Plugin]
+type = dll
+target_link_libraries(PRIVATE Backend)
+
+[project:App]
+type = exe
+target_link_libraries(PUBLIC Plugin)
+)");
+    const auto* plugin = find_project(sol, "Plugin");
+    const auto* app = find_project(sol, "App");
+    REQUIRE(plugin != nullptr);
+    REQUIRE(app != nullptr);
+    CHECK(plugin->configurations.at("Debug|Win32").link.additional_options == "/FROMBACKEND");
+    CHECK(app->configurations.at("Debug|Win32").link.additional_options.empty());
+}

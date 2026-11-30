@@ -1227,10 +1227,16 @@ public_includes = include
 public_defines = CORE_API=1
 public_libs = zlib
 public_libdirs = third_party/lib
+public_ldflags = /DELAYLOAD:zlib.dll
 ```
 
 These properties can also use exact or platform bracket selectors. They
 propagate through project references according to visibility.
+
+`public_ldflags` (also `public_link_options`) is appended to the linker options of
+every executable or shared library that receives it, once per option string. A
+static library is not linked and takes none. Use it for an option the final image
+needs because it links the library, such as `/DELAYLOAD`.
 
 ### Whole-archive linking
 
