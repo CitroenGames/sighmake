@@ -2083,3 +2083,36 @@ runtime_dependencies = Loader|thirdparty/loader.so|loader.so||DedicatedServer
 
     fs::remove_all(temp_dir, ec);
 }
+
+TEST_CASE("C# makefile recipes keep inherited descriptors away from dotnet", "[makefile_generator][csharp]") {
+    auto result = generate_makefile(
+        "[solution]\nname = Managed\nconfigurations = Release\nplatforms = x64\n"
+        "[project:Host]\nlanguage = C#\ntype = dll\ntarget_framework = net10.0\nsources = Host.cs\n",
+        {"Host.cs"});
+    REQUIRE(result.files.count("Host.Release") == 1);
+    const std::string& makefile = result.files.at("Host.Release");
+    CHECK(makefile.find("DOTNET_CLOSE_FDS = 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&-") != std::string::npos);
+    CHECK(makefile.find("$(DOTNET) build \"Host_.csproj\" -c Release -p:Platform=x64 $(DOTNET_CLOSE_FDS)") != std::string::npos);
+    CHECK(makefile.find("$(DOTNET) clean \"Host_.csproj\" -c Release -p:Platform=x64 $(DOTNET_CLOSE_FDS)") != std::string::npos);
+
+#ifndef _WIN32
+    // A stand-in dotnet records which of the descriptors it can use, then leaves a process behind like a build server.
+    const fs::path build = result.temp_dir / "build";
+    const fs::path dotnet = result.temp_dir / "fake-dotnet";
+    const fs::path log = result.temp_dir / "dotnet.log";
+    std::ofstream(dotnet) << "#!/bin/sh\n"
+                             "for fd in 3 4 5 6 7 8 9; do\n"
+                             "  if (eval \": >&$fd\") 2>/dev/null; then echo \"open $fd\" >> '" << log.string() << "'; fi\n"
+                             "done\n"
+                             "echo ran >> '" << log.string() << "'\n"
+                             "sleep 30 > /dev/null 2>&1 &\n";
+    fs::permissions(dotnet, fs::perms::owner_all);
+    // Descriptor 3 comes from the caller; -j adds the jobserver pipe.
+    const std::string make_command = "make -j4 -C '" + build.string() + "' -f Host.Release DOTNET='" + dotnet.string() +
+        "' 3> '" + (result.temp_dir / "caller-fd").string() + "' > /dev/null";
+    const auto start = std::chrono::steady_clock::now();
+    REQUIRE(std::system(make_command.c_str()) == 0);
+    CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(20));
+    CHECK(read_file(log) == "ran\n");
+#endif
+}

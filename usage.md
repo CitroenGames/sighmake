@@ -2438,6 +2438,11 @@ project's `.csproj` next to the makefiles and gives every configuration a
 (the Windows-style platform of the project, `x64` for example, else the host platform). The master
 Makefile orders the C# and native projects through their dependencies as usual.
 
+Off Windows the `dotnet` recipes close file descriptors 3 to 9, so the build servers `dotnet` leaves
+running (MSBuild worker nodes, the compiler server) stay reusable without holding make's jobserver
+pipe. Without this, `make -j` with GNU Make 3.81 (the macOS system make) does not exit until they time
+out.
+
 The Visual Studio generator (`-g vcxproj`) supports SDK-style C# executables and
 libraries alongside native projects. Install Visual Studio and a .NET SDK that
 supports the requested target framework.
