@@ -2859,6 +2859,10 @@ bool BuildscriptParser::parse_project_compiler_setting(const std::string& key, c
                 proj.public_libs.push_back(lib);
             }
         }
+    } else if (key == "public_ldflags" || key == "public_linker_flags" || key == "public_link_options") {
+        // Linker options that propagate to the linked images that depend on this project. One value is
+        // one option string, as for ldflags.
+        proj.public_ldflags.push_back(value);
     } else if (key == "public_libdirs" || key == "public_lib_dirs" || key == "public_library_directories") {
         // Public library directories that propagate to dependent projects via target_link_libraries
         auto dirs = split(value, ',');
@@ -4100,6 +4104,8 @@ bool BuildscriptParser::parse_config_setting_aux(const std::string& key, const s
                 state.current_project->public_libs_per_config[config_key].push_back(trimmed);
             }
         }
+    } else if (key == "public_ldflags" || key == "public_linker_flags" || key == "public_link_options") {
+        state.current_project->public_ldflags_per_config[config_key].push_back(value);
     } else if (key == "public_libdirs" || key == "public_lib_dirs" || key == "public_library_directories") {
         auto dirs = split(value, ',');
         for (const auto& dir : dirs) {
@@ -4786,6 +4792,24 @@ void BuildscriptParser::propagate_target_link_libraries(Solution& solution) {
                                 == proj_libs.end()) {
                                 proj_libs.push_back(lib);
                             }
+                        }
+                    }
+
+                    // Propagate public_ldflags. A static library is not linked, so it takes none; the images
+                    // that link it receive them through the same PUBLIC / INTERFACE edges.
+                    auto& proj_link = proj.configurations[config_key];
+                    if (proj_link.config_type != "StaticLibrary") {
+                        auto& options = proj_link.link.additional_options;
+                        const auto append_option = [&options](const std::string& option) {
+                            // Whole-token match: "/X:a" is present in "/Y /X:a", not in "/X:ab".
+                            if ((" " + options + " ").find(" " + option + " ") != std::string::npos) return;
+                            if (!options.empty()) options += " ";
+                            options += option;
+                        };
+                        for (const auto& option : dep->public_ldflags) append_option(option);
+                        auto flags_it = dep->public_ldflags_per_config.find(config_key);
+                        if (flags_it != dep->public_ldflags_per_config.end()) {
+                            for (const auto& option : flags_it->second) append_option(option);
                         }
                     }
 
