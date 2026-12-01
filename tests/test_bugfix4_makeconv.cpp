@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "catch_amalgamated.hpp"
+#include "strip_expectation.hpp"
 #include "parsers/buildscript_parser.hpp"
 #include "generators/makefile_generator.hpp"
 
@@ -282,7 +283,12 @@ TEST_CASE("Makefile install-strip installs stripped copies of a configuration th
     Bugfix4Project p("installstrip", std::string(kConvScript) + "\n[config:Release|Linux]\nstrip = false\n", kConvFiles);
     REQUIRE(p.generated);
     const std::string master = p.makefile("Makefile");
+    // an executable: macOS strips with -x (its exported symbols stay), other hosts with a plain strip
+#ifdef __APPLE__
+    CHECK(master.find("install-strip: install\n\t$(STRIP) -x \"$(DESTDIR)$(BINDIR)/App\"\n") != std::string::npos);
+#else
     CHECK(master.find("install-strip: install\n\t$(STRIP) \"$(DESTDIR)$(BINDIR)/App\"\n") != std::string::npos);
+#endif
 #ifdef __APPLE__
     CHECK(master.find("\t$(STRIP) -x \"$(DESTDIR)$(LIBDIR)/Sh.dylib\"\n") != std::string::npos);
 #else
@@ -339,7 +345,7 @@ TEST_CASE("debug_symbols picks embedded, separate or no symbols; the strip key s
         CHECK(dbg.find("$(STRIP)") == std::string::npos);
         CHECK(dbg.find("STRIP ?=") == std::string::npos);
         CHECK_FALSE(has_flag_token(var_line(rel, "SIGHMAKE_CXXFLAGS"), "-g"));
-        CHECK(rel.find("\t$(STRIP) $@\n") != std::string::npos);
+        CHECK(rel.find("\t" SIGHMAKE_TEST_STRIP "\n") != std::string::npos);
         CHECK(rel.find("$(OBJCOPY)") == std::string::npos);
     }
     // an explicit debug_symbols wins over strip
@@ -356,7 +362,7 @@ TEST_CASE("debug_symbols picks embedded, separate or no symbols; the strip key s
         REQUIRE(p.generated);
         const std::string dbg = p.makefile("App.Debug");
         CHECK_FALSE(has_flag_token(var_line(dbg, "SIGHMAKE_CXXFLAGS"), "-g"));
-        CHECK(dbg.find("\t$(STRIP) $@\n") != std::string::npos);
+        CHECK(dbg.find("\t" SIGHMAKE_TEST_STRIP "\n") != std::string::npos);
     }
     // only strip given: exactly the former behaviour
     {
@@ -378,7 +384,7 @@ TEST_CASE("debug_symbols picks embedded, separate or no symbols; the strip key s
         Bugfix4Project q("sym unknown", symbols_script("debug_symbols = banana\n"), kSymFiles);
         REQUIRE(q.generated);
         CHECK_FALSE(has_flag_token(var_line(q.makefile("App.Release"), "SIGHMAKE_CXXFLAGS"), "-g"));
-        CHECK(q.makefile("App.Release").find("\t$(STRIP) $@\n") != std::string::npos);
+        CHECK(q.makefile("App.Release").find("\t" SIGHMAKE_TEST_STRIP "\n") != std::string::npos);
     }
 }
 
@@ -390,7 +396,7 @@ TEST_CASE("debug_symbols = separate splits the symbols into a file next to the b
     CHECK(rel.find("\nSTRIP ?= strip\n") != std::string::npos);
 #ifdef __APPLE__
     CHECK(rel.find("\nDSYMUTIL ?= dsymutil\n") != std::string::npos);
-    CHECK(rel.find("\t$(DSYMUTIL) $@ -o $@.dSYM\n\t$(STRIP) $@\n") != std::string::npos);
+    CHECK(rel.find("\t$(DSYMUTIL) $@ -o $@.dSYM\n\t" SIGHMAKE_TEST_STRIP "\n") != std::string::npos);
 #else
     CHECK(rel.find("\nOBJCOPY ?= objcopy\n") != std::string::npos);
     CHECK(rel.find("\t$(OBJCOPY) --only-keep-debug $@ $@.debug\n\t$(STRIP) --strip-unneeded $@\n"
