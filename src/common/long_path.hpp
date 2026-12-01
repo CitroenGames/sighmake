@@ -104,13 +104,13 @@ inline fs::path weakly_canonical(const fs::path& p, std::error_code& ec) {
 // touches the disk. Short paths go straight to fs::relative so behaviour is unchanged.
 inline fs::path relative(const fs::path& p, const fs::path& base) {
     if (io(p).native() == p.native() && io(base).native() == base.native()) return fs::relative(p, base);
-    return weakly_canonical(p).lexically_relative(weakly_canonical(base));
+    return fsio::weakly_canonical(p).lexically_relative(fsio::weakly_canonical(base));
 }
 inline fs::path relative(const fs::path& p, const fs::path& base, std::error_code& ec) {
     if (io(p).native() == p.native() && io(base).native() == base.native()) return fs::relative(p, base, ec);
-    const fs::path canonical_p = weakly_canonical(p, ec);
+    const fs::path canonical_p = fsio::weakly_canonical(p, ec);
     if (ec) return {};
-    const fs::path canonical_base = weakly_canonical(base, ec);
+    const fs::path canonical_base = fsio::weakly_canonical(base, ec);
     if (ec) return {};
     return canonical_p.lexically_relative(canonical_base);
 }
