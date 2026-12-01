@@ -2713,15 +2713,17 @@ bool MakefileGenerator::generate_makefile_with_lookup(const Project& project, co
     // Symbols of executables and shared libraries: stripped after linking (`strip`, default Release
     // only), or split into a separate file (debug_symbols = separate). Embedded symbols stay.
     // Linux: <binary>.debug linked with a .gnu_debuglink section; macOS: <binary>.dSYM.
+    // macOS strips with `-x` (local symbols only), executables included: a plain `strip` also removes the exported global symbols, and
+    // an executable's exported operator new/delete replacements are how libc++ binds to them (without them the library allocates with the
+    // system operators while the executable's own code uses its replacement: pointer being freed was not allocated).
     if (config.config_type == "Application" || config.config_type == "DynamicLibrary" || config.config_type == "Driver") {
-        const bool dylib = config.config_type == "DynamicLibrary";
         if (symbols == MakefileSymbols::None) {
             if (android) {
                 // Host strip can't handle Android ELF binaries; use the NDK's llvm-strip
                 out << "\t$(STRIP) --strip-unneeded " << at_arg << "\n";
             } else {
 #ifdef __APPLE__
-                out << "\t$(STRIP) " << (dylib ? "-x " : "") << at_arg << "\n";
+                out << "\t$(STRIP) -x " << at_arg << "\n";
 #else
                 out << "\t$(STRIP) " << at_arg << "\n";
 #endif
@@ -2738,7 +2740,7 @@ bool MakefileGenerator::generate_makefile_with_lookup(const Project& project, co
                 split_with_objcopy();
             } else {
                 out << "\t$(DSYMUTIL) " << at_arg << " -o " << (spaced ? "\"$@.dSYM\"" : "$@.dSYM") << "\n";
-                out << "\t$(STRIP) " << (dylib ? "-x " : "") << at_arg << "\n";
+                out << "\t$(STRIP) -x " << at_arg << "\n";
             }
 #else
             split_with_objcopy();
@@ -3277,7 +3279,11 @@ bool MakefileGenerator::generate_master_makefile(const Solution& solution, const
             // (meaningful for configurations that are not stripped at link time).
             out << "install-strip: install\n";
             for (const auto& t : exe_targets) {
+#ifdef __APPLE__
+                out << "\t$(STRIP) -x \"$(DESTDIR)$(BINDIR)/" << shell_escape_in_quotes(t.name) << "\"\n";
+#else
                 out << "\t$(STRIP) \"$(DESTDIR)$(BINDIR)/" << shell_escape_in_quotes(t.name) << "\"\n";
+#endif
             }
             for (const auto& t : lib_targets) {
 #ifdef __APPLE__
