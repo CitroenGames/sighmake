@@ -335,7 +335,7 @@ postbuild = cp $@ App.copy
 )", {{"main.cpp", "int main() { return 0; }\n"}});
     REQUIRE(p.generated);
     const std::string mk = p.makefile("App.Release");
-    const size_t strip_pos = mk.find("\t" SIGHMAKE_TEST_STRIP "");
+    const size_t strip_pos = mk.find("\t" SIGHMAKE_TEST_STRIP);
     const size_t post_pos = mk.find("\tcp $@ App.copy");
     REQUIRE(strip_pos != std::string::npos);
     REQUIRE(post_pos != std::string::npos);
