@@ -1,4 +1,5 @@
 #include "pch.h"
+#include <algorithm>
 #include "catch_amalgamated.hpp"
 #include "parsers/buildscript_parser.hpp"
 #include "generators/vcxproj_generator.hpp"
@@ -2380,7 +2381,11 @@ target_link_libraries(PRIVATE RuntimeBase)
     // The required dependency is copied, and a missing file stops the build with a message naming it.
     const auto required_copy = target.find_child_by_attribute("Copy", "DestinationFiles", "$(OutDir)Codec.dll");
     REQUIRE(required_copy);
-    CHECK(std::string(required_copy.attribute("SourceFiles").value()).find("thirdparty/codec.dll") != std::string::npos);
+    // The item path is written relative to the project in the host's spelling (backslashes on Windows, as every other item path of a
+    // vcxproj; MSBuild reads either), so the component names are compared with one separator.
+    std::string codec_source = required_copy.attribute("SourceFiles").value();
+    std::replace(codec_source.begin(), codec_source.end(), '\\', '/');
+    CHECK(codec_source.find("thirdparty/codec.dll") != std::string::npos);
     CHECK(std::string(required_copy.attribute("SkipUnchangedFiles").value()) == "true");
     CHECK(std::string(required_copy.attribute("Condition").value()).empty());
     bool required_error = false;
