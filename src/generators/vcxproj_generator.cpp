@@ -414,6 +414,36 @@ std::string VcxprojGenerator::get_file_type_name(FileType type) {
     }
 }
 
+// A runtime dependency's stage path, relative to the output directory: a safe, normalized relative file path, or false.
+static bool normalize_runtime_stage_path(const std::string& stage_path, std::string& normalized) {
+    std::string stage = stage_path;
+    std::replace(stage.begin(), stage.end(), '\\', '/');
+    fs::path path(stage);
+    bool safe = !stage.empty() && stage.front() != '/' && !path.is_absolute();
+    for (const auto& part : path) {
+        const auto component = part.string();
+        if (component.empty() || component == "." || component == ".." ||
+            component.find_first_of(":$%;*?@'<>\"|\r\n") != std::string::npos)
+            safe = false;
+    }
+    if (!safe || stage.back() == '/') return false;
+    normalized = path.lexically_normal().generic_string();
+    return true;
+}
+
+// Escapes an MSBuild item value: property expressions (e.g. $(Configuration)) stay evaluable, but literal item separators,
+// wildcards and condition quotes cannot change the item.
+static std::string escape_msbuild_item(const std::string& value) {
+    std::string escaped;
+    for (unsigned char ch : value) {
+        if (ch == '%' || ch == ';' || ch == '\'' || ch == '*' || ch == '?' || ch == '@') {
+            const char* hex = "0123456789ABCDEF";
+            escaped += '%'; escaped += hex[ch >> 4]; escaped += hex[ch & 15];
+        } else escaped += static_cast<char>(ch);
+    }
+    return escaped;
+}
+
 bool VcxprojGenerator::generate_csproj(const Project& project, const Solution& solution,
                                       const std::string& output_path) {
     if (project.target_framework.empty()) {
@@ -573,42 +603,20 @@ bool VcxprojGenerator::generate_csproj(const Project& project, const Solution& s
         auto runtime = root.append_child("ItemGroup");
         auto required = root.append_child("ItemGroup");
         std::map<std::string, std::string> destinations;
-        auto escape_item = [](const std::string& value) {
-            std::string escaped;
-            for (unsigned char ch : value) {
-                // Keep property expressions (e.g. $(Configuration)) evaluable, but
-                // prevent literal item separators, wildcards, and condition quotes.
-                if (ch == '%' || ch == ';' || ch == '\'' || ch == '*' || ch == '?' || ch == '@') {
-                    const char* hex = "0123456789ABCDEF";
-                    escaped += '%'; escaped += hex[ch >> 4]; escaped += hex[ch & 15];
-                } else escaped += static_cast<char>(ch);
-            }
-            return escaped;
-        };
         for (const auto& dependency : project.runtime_dependencies) {
-            std::string stage = dependency.stage_path;
-            std::replace(stage.begin(), stage.end(), '\\', '/');
-            fs::path path(stage);
-            bool safe = !stage.empty() && stage.front() != '/' && !path.is_absolute();
-            for (const auto& part : path) {
-                const auto component = part.string();
-                if (component.empty() || component == "." || component == ".." ||
-                    component.find_first_of(":$%;*?@'<>\"|\r\n") != std::string::npos)
-                    safe = false;
-            }
-            if (!safe || stage.back() == '/' || dependency.source.empty()) {
+            std::string stage;
+            if (!normalize_runtime_stage_path(dependency.stage_path, stage) || dependency.source.empty()) {
                 std::cerr << "Error: C# runtime dependency requires a safe relative file stage path: "
                           << dependency.stage_path << "\n";
                 return false;
             }
-            stage = path.lexically_normal().generic_string();
             const std::string key = to_lower(stage);
             const auto inserted = destinations.emplace(key, dependency.source);
             if (!inserted.second) {
                 std::cerr << "Error: C# runtime dependencies collide at stage path: " << stage << "\n";
                 return false;
             }
-            const auto source = escape_item(make_relative_path(dependency.source, output_path));
+            const auto source = escape_msbuild_item(make_relative_path(dependency.source, output_path));
             auto content = runtime.append_child("Content");
             content.append_attribute("Include") = source.c_str();
             // Optional inputs can appear after generation (or differ by configuration).
@@ -1940,6 +1948,38 @@ bool VcxprojGenerator::generate_vcxproj(const Project& project, const Solution& 
         "-PrimaryArtifact \"$(TargetPath)\" "
         "-Output \"$(OutDir)$(TargetName).targetreceipt.json\"";
     receipt_target.append_child("Exec").append_attribute("Command") = receipt_command.c_str();
+
+    // An executable stages its runtime dependencies beside itself, from the same declarations the receipt records, so a
+    // test or tool built on its own runs without a copy by hand (#684). C# projects stage them through the SDK content copy.
+    if (detect_project_language(project) != "C#" && !project.runtime_dependencies.empty()) {
+        auto stage_target = root.append_child("Target");
+        stage_target.append_attribute("Name") = "SighmakeStageRuntimeDependencies";
+        stage_target.append_attribute("AfterTargets") = "Build";
+        stage_target.append_attribute("Condition") =
+            "'$(ConfigurationType)'=='Application' And '$(DesignTimeBuild)'!='true'";
+        for (const auto& dependency : project.runtime_dependencies) {
+            std::string stage;
+            if (!normalize_runtime_stage_path(dependency.stage_path, stage) || dependency.source.empty()) {
+                std::cerr << "Error: runtime dependency requires a safe relative file stage path: "
+                          << dependency.stage_path << "\n";
+                return false;
+            }
+            const std::string source = escape_msbuild_item(make_relative_path(dependency.source, output_path));
+            const std::string destination = "$(OutDir)" + stage;
+            if (dependency.required) {
+                auto error = stage_target.append_child("Error");
+                error.append_attribute("Condition") = ("!Exists('" + source + "')").c_str();
+                error.append_attribute("Text") = ("Required runtime dependency is missing: " + source).c_str();
+            }
+            auto copy = stage_target.append_child("Copy");
+            copy.append_attribute("SourceFiles") = source.c_str();
+            copy.append_attribute("DestinationFiles") = destination.c_str();
+            copy.append_attribute("SkipUnchangedFiles") = "true";
+            // An optional input may be absent (or differ by configuration): it is staged when present.
+            if (!dependency.required)
+                copy.append_attribute("Condition") = ("Exists('" + source + "')").c_str();
+        }
+    }
 
     // Extension targets - conditionally import MASM targets if project has MASM files
     auto ext_targets = root.append_child("ImportGroup");

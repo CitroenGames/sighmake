@@ -2352,6 +2352,54 @@ target_link_libraries(PRIVATE RuntimeBase)
         "$(TargetName).targetreceipt.json") != std::string::npos);
 }
 
+TEST_CASE("Native executables stage their runtime dependencies beside themselves", "[vcxproj_generator][runtime-stage]") {
+    auto gen = generate_from_buildscript(R"(
+[solution]
+name = Test
+configurations = Release
+platforms = x64
+
+[project:RuntimeBase]
+type = interface
+runtime_dependencies = Codec|thirdparty/codec.dll|Codec.dll|true, Extras|thirdparty/extras.dll|Extras.dll|false
+
+[project:App]
+type = exe
+target_link_libraries(PRIVATE RuntimeBase)
+)");
+
+    REQUIRE(fs::exists(gen.vcxproj_path));
+    pugi::xml_document doc;
+    REQUIRE(doc.load_file(gen.vcxproj_path.string().c_str()));
+    const auto target = doc.child("Project").find_child_by_attribute(
+        "Target", "Name", "SighmakeStageRuntimeDependencies");
+    REQUIRE(target);
+    CHECK(std::string(target.attribute("AfterTargets").value()) == "Build");
+    CHECK(std::string(target.attribute("Condition").value()).find("'$(ConfigurationType)'=='Application'") != std::string::npos);
+
+    // The required dependency is copied, and a missing file stops the build with a message naming it.
+    const auto required_copy = target.find_child_by_attribute("Copy", "DestinationFiles", "$(OutDir)Codec.dll");
+    REQUIRE(required_copy);
+    CHECK(std::string(required_copy.attribute("SourceFiles").value()).find("thirdparty/codec.dll") != std::string::npos);
+    CHECK(std::string(required_copy.attribute("SkipUnchangedFiles").value()) == "true");
+    CHECK(std::string(required_copy.attribute("Condition").value()).empty());
+    bool required_error = false;
+    for (const auto& error : target.children("Error")) {
+        if (std::string(error.attribute("Text").value()).find("Required runtime dependency is missing") != std::string::npos &&
+            std::string(error.attribute("Condition").value()).find("!Exists(") != std::string::npos)
+            required_error = true;
+    }
+    CHECK(required_error);
+
+    // The optional dependency is staged only when it exists: no error for it, and its copy has an Exists condition.
+    const auto optional_copy = target.find_child_by_attribute("Copy", "DestinationFiles", "$(OutDir)Extras.dll");
+    REQUIRE(optional_copy);
+    CHECK(std::string(optional_copy.attribute("Condition").value()).find("Exists(") != std::string::npos);
+    for (const auto& error : target.children("Error")) {
+        CHECK(std::string(error.attribute("Text").value()).find("Extras.dll") == std::string::npos);
+    }
+}
+
 TEST_CASE("C# runtime content uses SDK build and publish copying", "[csharp][runtime-content]") {
     GeneratedProject gen;
     gen.temp_dir = fs::temp_directory_path() / ("sighmake_content_" + generate_uuid());
