@@ -153,6 +153,31 @@ TEST_CASE("fsio::io adds the extended-length prefix only to long paths", "[long_
 #endif
 }
 
+TEST_CASE("fsio::io_tree prefixes every fully qualified path without '..' and leaves the others alone", "[long_paths]") {
+    const fs::path base = fs::canonical(fs::temp_directory_path());
+#ifdef _WIN32
+    SECTION("a short absolute path gets the prefix, where io() keeps it") {
+        const fs::path p = base / "short_tree";
+        CHECK(fsio::io(p).native() == p.native());
+        CHECK(fsio::io_tree(p).native().rfind(L"\\\\?\\", 0) == 0);
+        CHECK(fsio::logical(fsio::io_tree(p)).native() == p.lexically_normal().native());
+    }
+    SECTION("a path with '..' stays unprefixed (the OS resolves it)") {
+        const fs::path p = base / "a" / ".." / "b";
+        CHECK(fsio::io_tree(p).native() == p.native());
+    }
+    SECTION("a drive-relative path stays as it is") {
+        const wchar_t cwd_drive = fs::current_path().native()[0];
+        const wchar_t other = (cwd_drive == L'Z' || cwd_drive == L'z') ? L'Y' : L'Z';
+        const fs::path p(std::wstring(1, other) + L":foo");
+        CHECK(fsio::io_tree(p).native() == p.native());
+    }
+#else
+    const fs::path p = base / "short_tree";
+    CHECK(fsio::io_tree(p) == p);
+#endif
+}
+
 TEST_CASE("Buildscript under a directory deeper than MAX_PATH parses and generates (issue #936)",
           "[long_paths][vcxproj_generator]") {
     const fs::path root = fs::canonical(fs::temp_directory_path()) / "sighmake_test_long_paths";
@@ -182,6 +207,8 @@ TEST_CASE("Buildscript under a directory deeper than MAX_PATH parses and generat
     check_generated_outputs(deep_dir / "build", source_name);
 
     fsio::remove_all(root, ec);
+    INFO("remove_all(" << root.string() << "): " << ec.message());
+    CHECK(!ec);
     CHECK_FALSE(fsio::exists(root));
 }
 
@@ -235,5 +262,7 @@ TEST_CASE("Relative buildscript in a working directory whose files exceed MAX_PA
     check_generated_outputs(cwd_dir / "build", source_name);
 
     fsio::remove_all(root, ec);
+    INFO("remove_all(" << root.string() << "): " << ec.message());
+    CHECK(!ec);
     CHECK_FALSE(fsio::exists(root));
 }
