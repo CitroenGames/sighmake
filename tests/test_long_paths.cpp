@@ -154,7 +154,7 @@ TEST_CASE("fsio::io adds the extended-length prefix only to long paths", "[long_
 }
 
 TEST_CASE("Buildscript under a directory deeper than MAX_PATH parses and generates (issue #936)",
-          "[long_paths]") {
+          "[long_paths][vcxproj_generator]") {
     const fs::path root = fs::canonical(fs::temp_directory_path()) / "sighmake_test_long_paths";
     std::error_code ec;
     fsio::remove_all(root, ec);
@@ -186,7 +186,7 @@ TEST_CASE("Buildscript under a directory deeper than MAX_PATH parses and generat
 }
 
 TEST_CASE("Relative buildscript in a working directory whose files exceed MAX_PATH (issue #936)",
-          "[long_paths]") {
+          "[long_paths][vcxproj_generator]") {
     const fs::path root = fs::canonical(fs::temp_directory_path()) / "sighmake_test_long_paths";
     std::error_code ec;
     fsio::remove_all(root, ec);
