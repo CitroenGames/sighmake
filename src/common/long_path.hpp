@@ -12,6 +12,9 @@
 // fsio::logical() strips the prefix again; use it on any path that comes back
 // from the filesystem (directory iteration, canonical) before storing it,
 // comparing it or writing it into generated files.
+//
+// fsio::io_tree() is io() for an operation that walks a whole tree below the path (remove_all): the tree can hold paths beyond
+// MAX_PATH even when the root is short, so every fully qualified path without ".." gets the extended-length form.
 
 #include <algorithm>
 #include <cstdint>
@@ -41,6 +44,15 @@ inline fs::path io_impl(const fs::path& p, bool always_extended) {
     std::error_code ec;
     const fs::path absolute_path = fs::absolute(p, ec);
     if (ec) return p;
+    if (always_extended) {
+        // Only a fully qualified path can take the prefix: a drive-relative one ("D:foo" with the working directory on another drive)
+        // stays as it is, and so does a path with a ".." component (the OS resolves it after following a link; the prefix would turn
+        // off that resolution, and lexical normalization could name another directory).
+        if (!absolute_path.has_root_name() || !absolute_path.has_root_directory()) return p;
+        for (const fs::path& part : absolute_path) {
+            if (part == "..") return p;
+        }
+    }
     // The extended-length form is not normalized by Win32: no '/', '.' or '..' allowed.
     std::wstring text = absolute_path.lexically_normal().native();
     std::replace(text.begin(), text.end(), L'/', L'\\');
