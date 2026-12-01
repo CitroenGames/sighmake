@@ -142,13 +142,6 @@ MakefileSymbols makefile_symbols(const Configuration& config, const std::string&
     return config.link.strip.value_or(config_name == "Release") ? MakefileSymbols::None : MakefileSymbols::Embedded;
 }
 
-// Whether a configuration strips its linked executables and shared libraries at link time. Such a
-// configuration also compiles without -g: the debug information would never reach a binary and
-// only costs compile time, memory and disk.
-bool makefile_strips_outputs(const Configuration& config, const std::string& config_name) {
-    return makefile_symbols(config, config_name) == MakefileSymbols::None;
-}
-
 // Default output/intermediate directories. Android builds get an ABI-specific
 // subdirectory ($(ANDROID_ABI) expands when make runs) so different ABIs don't
 // overwrite each other's artifacts.
