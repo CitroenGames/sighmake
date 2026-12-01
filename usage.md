@@ -1647,7 +1647,8 @@ root), `PREFIX` (default `/usr/local`; the GNU spelling `prefix` also works),
 (default `install`; `$(INSTALL) -d` creates directories, `-m 755` installs
 programs and shared libraries). `install-strip` installs the same files and then
 strips the installed copies with `$(STRIP)` (`--strip-unneeded` for shared
-libraries, `-x` for macOS dylibs), which is the way to ship small binaries from a
+libraries on Linux; on macOS `-x` for executables and dylibs, which keeps their
+exported symbols), which is the way to ship small binaries from a
 configuration that keeps its symbols (`strip = false`); the build outputs stay
 untouched. The targets install the `Release` configuration when one exists,
 otherwise the default configuration. Static libraries and Android binaries are not

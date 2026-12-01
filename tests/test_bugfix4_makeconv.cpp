@@ -284,11 +284,7 @@ TEST_CASE("Makefile install-strip installs stripped copies of a configuration th
     REQUIRE(p.generated);
     const std::string master = p.makefile("Makefile");
     // an executable: macOS strips with -x (its exported symbols stay), other hosts with a plain strip
-#ifdef __APPLE__
-    CHECK(master.find("install-strip: install\n\t$(STRIP) -x \"$(DESTDIR)$(BINDIR)/App\"\n") != std::string::npos);
-#else
-    CHECK(master.find("install-strip: install\n\t$(STRIP) \"$(DESTDIR)$(BINDIR)/App\"\n") != std::string::npos);
-#endif
+    CHECK(master.find("install-strip: install\n\t$(STRIP) " SIGHMAKE_TEST_STRIP_OPT "\"$(DESTDIR)$(BINDIR)/App\"\n") != std::string::npos);
 #ifdef __APPLE__
     CHECK(master.find("\t$(STRIP) -x \"$(DESTDIR)$(LIBDIR)/Sh.dylib\"\n") != std::string::npos);
 #else

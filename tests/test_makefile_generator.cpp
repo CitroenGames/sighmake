@@ -237,9 +237,9 @@ TEST_CASE("MakefileGenerator compiles Release without -g because its outputs are
     const std::string rel_flags = makefile_variable_line(rel, "CXXFLAGS");
     REQUIRE(!rel_flags.empty());
     CHECK_FALSE(has_flag(rel_flags, "-g"));
-    CHECK(rel.find("\t" SIGHMAKE_TEST_STRIP "") != std::string::npos);
+    CHECK(rel.find("\t" SIGHMAKE_TEST_STRIP) != std::string::npos);
     CHECK(has_flag(makefile_variable_line(dbg, "CXXFLAGS"), "-g"));
-    CHECK(dbg.find("\t" SIGHMAKE_TEST_STRIP "") == std::string::npos);
+    CHECK(dbg.find("\t" SIGHMAKE_TEST_STRIP) == std::string::npos);
 }
 
 TEST_CASE("MakefileGenerator Release C and C++ compiles and static libraries skip -g", "[makefile_generator][debug_info]") {
@@ -267,14 +267,14 @@ TEST_CASE("MakefileGenerator strip = false keeps Release symbols and -g", "[make
     const std::string rel = makefile_for_config("strip = false\n", "Release");
     REQUIRE(!rel.empty());
     CHECK(has_flag(makefile_variable_line(rel, "CXXFLAGS"), "-g"));
-    CHECK(rel.find("\t" SIGHMAKE_TEST_STRIP "") == std::string::npos);
+    CHECK(rel.find("\t" SIGHMAKE_TEST_STRIP) == std::string::npos);
 }
 
 TEST_CASE("MakefileGenerator strip = true strips Debug and drops its -g", "[makefile_generator][debug_info]") {
     const std::string dbg = makefile_for_config("strip = true\n", "Debug");
     REQUIRE(!dbg.empty());
     CHECK_FALSE(has_flag(makefile_variable_line(dbg, "CXXFLAGS"), "-g"));
-    CHECK(dbg.find("\t" SIGHMAKE_TEST_STRIP "") != std::string::npos);
+    CHECK(dbg.find("\t" SIGHMAKE_TEST_STRIP) != std::string::npos);
 }
 
 TEST_CASE("MakefileGenerator strip in a config section applies to that configuration only", "[makefile_generator][debug_info]") {
@@ -285,10 +285,10 @@ TEST_CASE("MakefileGenerator strip in a config section applies to that configura
     REQUIRE(!rel.empty());
     REQUIRE(!dbg.empty());
     CHECK(has_flag(makefile_variable_line(rel, "CXXFLAGS"), "-g"));
-    CHECK(rel.find("\t" SIGHMAKE_TEST_STRIP "") == std::string::npos);
+    CHECK(rel.find("\t" SIGHMAKE_TEST_STRIP) == std::string::npos);
     CHECK(has_flag(makefile_variable_line(dbg, "CXXFLAGS"), "-g"));
     CHECK(has_flag(makefile_variable_line(dbg, "CXXFLAGS"), "-O0"));
-    CHECK(dbg.find("\t" SIGHMAKE_TEST_STRIP "") == std::string::npos);
+    CHECK(dbg.find("\t" SIGHMAKE_TEST_STRIP) == std::string::npos);
 }
 
 TEST_CASE("MakefileGenerator strip in a config section overrides the project-level value", "[makefile_generator][debug_info]") {
@@ -300,9 +300,9 @@ TEST_CASE("MakefileGenerator strip in a config section overrides the project-lev
     const std::string dbg = makefile_for_config(script, "Debug");
     REQUIRE(!rel.empty());
     REQUIRE(!dbg.empty());
-    CHECK(rel.find("\t" SIGHMAKE_TEST_STRIP "") != std::string::npos);
+    CHECK(rel.find("\t" SIGHMAKE_TEST_STRIP) != std::string::npos);
     CHECK_FALSE(has_flag(makefile_variable_line(rel, "CXXFLAGS"), "-g"));
-    CHECK(dbg.find("\t" SIGHMAKE_TEST_STRIP "") == std::string::npos);
+    CHECK(dbg.find("\t" SIGHMAKE_TEST_STRIP) == std::string::npos);
     CHECK(has_flag(makefile_variable_line(dbg, "CXXFLAGS"), "-g"));
 }
 
