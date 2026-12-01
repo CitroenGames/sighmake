@@ -182,6 +182,7 @@ TEST_CASE("Buildscript under a directory deeper than MAX_PATH parses and generat
     check_generated_outputs(deep_dir / "build", source_name);
 
     fsio::remove_all(root, ec);
+    INFO("remove_all(" << root.string() << "): " << ec.message());
     CHECK_FALSE(fsio::exists(root));
 }
 
@@ -235,5 +236,6 @@ TEST_CASE("Relative buildscript in a working directory whose files exceed MAX_PA
     check_generated_outputs(cwd_dir / "build", source_name);
 
     fsio::remove_all(root, ec);
+    INFO("remove_all(" << root.string() << "): " << ec.message());
     CHECK_FALSE(fsio::exists(root));
 }
