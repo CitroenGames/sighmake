@@ -15,6 +15,7 @@
 #include "common/updater.hpp"
 #include "common/string_utils.hpp"
 #include "common/target_os.hpp"
+#include "common/android_evaluation.hpp"
 #include "common/defaults.hpp"
 
 namespace fs = std::filesystem;
@@ -168,7 +169,7 @@ int main(int argc, char* argv[]) {
 
         if (format == "vpc") {
             // Convert VPC to buildscript
-            if (!fs::exists(input_file)) {
+            if (!fsio::exists(input_file)) {
                 std::cerr << "Error: VPC file not found: " << input_file << "\n";
                 return 1;
             }
@@ -410,20 +411,20 @@ int main(int argc, char* argv[]) {
     }
 
     // Check if input file exists
-    if (!fs::exists(buildscript_path)) {
+    if (!fsio::exists(buildscript_path)) {
         std::cerr << "Error: Input file not found: " << buildscript_path << "\n";
         return 1;
     }
 
-    if (fs::is_directory(buildscript_path)) {
+    if (fsio::is_directory(buildscript_path)) {
         std::cerr << "Error: Input is a directory, not a file: " << buildscript_path << "\n";
         return 1;
     }
 
     // Create output directory if it doesn't exist
-    if (!output_dir.empty() && !fs::exists(output_dir)) {
+    if (!output_dir.empty() && !fsio::exists(output_dir)) {
         try {
-            fs::create_directories(output_dir);
+            fsio::create_directories(output_dir);
         } catch (const std::exception& e) {
             std::cerr << "Error: Failed to create output directory: " << e.what() << "\n";
             return 1;
@@ -559,6 +560,28 @@ int main(int argc, char* argv[]) {
         }
 
         std::cout << "Using generator: " << generator->name() << "\n";
+
+        // Android makefiles of a desktop-target generation come from an Android evaluation of the same
+        // buildscript, so that if(linux)/if(macos)/if(windows) blocks never reach them (see
+        // common/android_evaluation.hpp). A --target-os android generation already is one.
+        if (generator->name() == "makefile" && !(filename == "cmakelists.txt" || ext == ".cmake") &&
+            vcxproj::target_os() != vcxproj::TargetOS::Android &&
+            vcxproj::solution_has_android_configurations(solution)) {
+            const std::optional<vcxproj::TargetOS> previous = vcxproj::target_os_override();
+            vcxproj::set_target_os(vcxproj::TargetOS::Android);
+            try {
+                std::cout << "Evaluating the Android configurations as --target-os android\n";
+                vcxproj::BuildscriptParser android_parser;
+                if (!cli_variables.empty()) android_parser.set_variables(cli_variables);
+                const vcxproj::Solution android_solution = android_parser.parse(buildscript_path);
+                vcxproj::merge_android_evaluation(solution, android_solution);
+            } catch (const std::exception& e) {
+                std::cerr << "Warning: the Android configurations could not be evaluated for Android (" << e.what()
+                          << "); no Android makefiles are written. Generate with --target-os android to get them.\n";
+                vcxproj::merge_android_evaluation(solution, vcxproj::Solution{});
+            }
+            vcxproj::set_target_os(previous);
+        }
 
         // -B / --build-dir only affects the vcxproj generator today. Warn if
         // the flag was explicit but points at a generator that doesn't use it,

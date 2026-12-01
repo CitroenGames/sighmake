@@ -19,6 +19,7 @@
 #include <fstream>
 #include <sstream>
 #include <filesystem>
+#include "common/long_path.hpp"
 #include <regex>
 
 // Additional commonly used headers

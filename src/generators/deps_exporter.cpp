@@ -187,7 +187,7 @@ bool export_dependencies_html(const Solution& full_solution, const std::string& 
 
     fs::path out_path = fs::path(output_dir) / (solution.name + "_dependencies.html");
 
-    std::ofstream out(out_path);
+    std::ofstream out(fsio::io(out_path));
     if (!out.is_open()) {
         std::cerr << "Error: Could not create dependency report: " << out_path.string() << "\n";
         return false;

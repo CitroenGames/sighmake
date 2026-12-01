@@ -95,8 +95,8 @@ static std::string make_relative_path(const std::string& file_path, const std::s
         {
             std::error_code file_ec;
             std::error_code base_ec;
-            fs::path canonical_file = fs::weakly_canonical(file, file_ec);
-            fs::path canonical_base = fs::weakly_canonical(base, base_ec);
+            fs::path canonical_file = fsio::weakly_canonical(file, file_ec);
+            fs::path canonical_base = fsio::weakly_canonical(base, base_ec);
             if (!file_ec && !base_ec && !canonical_file.empty() && !canonical_base.empty()) {
                 file = canonical_file.lexically_normal();
                 base = canonical_base.lexically_normal();
@@ -208,7 +208,7 @@ static bool write_target_receipt_support(
     const fs::path directory = fs::absolute(vcxproj_path).parent_path();
     const fs::path script_path = directory / "Write-SighmakeTargetReceipt.ps1";
     {
-        std::ofstream script(script_path, std::ios::binary | std::ios::trunc);
+        std::ofstream script(fsio::io(script_path), std::ios::binary | std::ios::trunc);
         if (!script) return false;
         record_generated_output(script_path);
         script << R"PS([CmdletBinding()]
@@ -306,7 +306,7 @@ try {
             std::tie(right.stage_path, right.name, right.source);
     });
     const fs::path metadata_path = directory / (project.name + ".runtime-dependencies.txt");
-    std::ofstream metadata(metadata_path, std::ios::binary | std::ios::trunc);
+    std::ofstream metadata(fsio::io(metadata_path), std::ios::binary | std::ios::trunc);
     if (!metadata) return false;
     record_generated_output(metadata_path);
     for (const RuntimeDependency& dependency : dependencies) {
@@ -412,6 +412,36 @@ std::string VcxprojGenerator::get_file_type_name(FileType type) {
         case FileType::ResourceCompile: return "ResourceCompile";
         default: return "None";
     }
+}
+
+// A runtime dependency's stage path, relative to the output directory: a safe, normalized relative file path, or false.
+static bool normalize_runtime_stage_path(const std::string& stage_path, std::string& normalized) {
+    std::string stage = stage_path;
+    std::replace(stage.begin(), stage.end(), '\\', '/');
+    fs::path path(stage);
+    bool safe = !stage.empty() && stage.front() != '/' && !path.is_absolute();
+    for (const auto& part : path) {
+        const auto component = part.string();
+        if (component.empty() || component == "." || component == ".." ||
+            component.find_first_of(":$%;*?@'<>\"|\r\n") != std::string::npos)
+            safe = false;
+    }
+    if (!safe || stage.back() == '/') return false;
+    normalized = path.lexically_normal().generic_string();
+    return true;
+}
+
+// Escapes an MSBuild item value: property expressions (e.g. $(Configuration)) stay evaluable, but literal item separators,
+// wildcards and condition quotes cannot change the item.
+static std::string escape_msbuild_item(const std::string& value) {
+    std::string escaped;
+    for (unsigned char ch : value) {
+        if (ch == '%' || ch == ';' || ch == '\'' || ch == '*' || ch == '?' || ch == '@') {
+            const char* hex = "0123456789ABCDEF";
+            escaped += '%'; escaped += hex[ch >> 4]; escaped += hex[ch & 15];
+        } else escaped += static_cast<char>(ch);
+    }
+    return escaped;
 }
 
 bool VcxprojGenerator::generate_csproj(const Project& project, const Solution& solution,
@@ -573,42 +603,20 @@ bool VcxprojGenerator::generate_csproj(const Project& project, const Solution& s
         auto runtime = root.append_child("ItemGroup");
         auto required = root.append_child("ItemGroup");
         std::map<std::string, std::string> destinations;
-        auto escape_item = [](const std::string& value) {
-            std::string escaped;
-            for (unsigned char ch : value) {
-                // Keep property expressions (e.g. $(Configuration)) evaluable, but
-                // prevent literal item separators, wildcards, and condition quotes.
-                if (ch == '%' || ch == ';' || ch == '\'' || ch == '*' || ch == '?' || ch == '@') {
-                    const char* hex = "0123456789ABCDEF";
-                    escaped += '%'; escaped += hex[ch >> 4]; escaped += hex[ch & 15];
-                } else escaped += static_cast<char>(ch);
-            }
-            return escaped;
-        };
         for (const auto& dependency : project.runtime_dependencies) {
-            std::string stage = dependency.stage_path;
-            std::replace(stage.begin(), stage.end(), '\\', '/');
-            fs::path path(stage);
-            bool safe = !stage.empty() && stage.front() != '/' && !path.is_absolute();
-            for (const auto& part : path) {
-                const auto component = part.string();
-                if (component.empty() || component == "." || component == ".." ||
-                    component.find_first_of(":$%;*?@'<>\"|\r\n") != std::string::npos)
-                    safe = false;
-            }
-            if (!safe || stage.back() == '/' || dependency.source.empty()) {
+            std::string stage;
+            if (!normalize_runtime_stage_path(dependency.stage_path, stage) || dependency.source.empty()) {
                 std::cerr << "Error: C# runtime dependency requires a safe relative file stage path: "
                           << dependency.stage_path << "\n";
                 return false;
             }
-            stage = path.lexically_normal().generic_string();
             const std::string key = to_lower(stage);
             const auto inserted = destinations.emplace(key, dependency.source);
             if (!inserted.second) {
                 std::cerr << "Error: C# runtime dependencies collide at stage path: " << stage << "\n";
                 return false;
             }
-            const auto source = escape_item(make_relative_path(dependency.source, output_path));
+            const auto source = escape_msbuild_item(make_relative_path(dependency.source, output_path));
             auto content = runtime.append_child("Content");
             content.append_attribute("Include") = source.c_str();
             // Optional inputs can appear after generation (or differ by configuration).
@@ -661,7 +669,7 @@ bool VcxprojGenerator::generate_csproj(const Project& project, const Solution& s
     auto sdk_targets = root.append_child("Import");
     sdk_targets.append_attribute("Project") = "Sdk.targets";
     sdk_targets.append_attribute("Sdk") = "Microsoft.NET.Sdk";
-    const bool saved = doc.save_file(output_path.c_str(), "  ");
+    const bool saved = doc.save_file(fsio::io(output_path).c_str(), "  ");
     if (saved) {
         record_generated_output(output_path);
         std::cout << "Note: " << fs::path(output_path).filename().string()
@@ -1941,6 +1949,38 @@ bool VcxprojGenerator::generate_vcxproj(const Project& project, const Solution& 
         "-Output \"$(OutDir)$(TargetName).targetreceipt.json\"";
     receipt_target.append_child("Exec").append_attribute("Command") = receipt_command.c_str();
 
+    // An executable stages its runtime dependencies beside itself, from the same declarations the receipt records, so a
+    // test or tool built on its own runs without a copy by hand (#684). C# projects stage them through the SDK content copy.
+    if (detect_project_language(project) != "C#" && !project.runtime_dependencies.empty()) {
+        auto stage_target = root.append_child("Target");
+        stage_target.append_attribute("Name") = "SighmakeStageRuntimeDependencies";
+        stage_target.append_attribute("AfterTargets") = "Build";
+        stage_target.append_attribute("Condition") =
+            "'$(ConfigurationType)'=='Application' And '$(DesignTimeBuild)'!='true'";
+        for (const auto& dependency : project.runtime_dependencies) {
+            std::string stage;
+            if (!normalize_runtime_stage_path(dependency.stage_path, stage) || dependency.source.empty()) {
+                std::cerr << "Error: runtime dependency requires a safe relative file stage path: "
+                          << dependency.stage_path << "\n";
+                return false;
+            }
+            const std::string source = escape_msbuild_item(make_relative_path(dependency.source, output_path));
+            const std::string destination = "$(OutDir)" + stage;
+            if (dependency.required) {
+                auto error = stage_target.append_child("Error");
+                error.append_attribute("Condition") = ("!Exists('" + source + "')").c_str();
+                error.append_attribute("Text") = ("Required runtime dependency is missing: " + source).c_str();
+            }
+            auto copy = stage_target.append_child("Copy");
+            copy.append_attribute("SourceFiles") = source.c_str();
+            copy.append_attribute("DestinationFiles") = destination.c_str();
+            copy.append_attribute("SkipUnchangedFiles") = "true";
+            // An optional input may be absent (or differ by configuration): it is staged when present.
+            if (!dependency.required)
+                copy.append_attribute("Condition") = ("Exists('" + source + "')").c_str();
+        }
+    }
+
     // Extension targets - conditionally import MASM targets if project has MASM files
     auto ext_targets = root.append_child("ImportGroup");
     ext_targets.append_attribute("Label") = "ExtensionTargets";
@@ -1954,7 +1994,7 @@ bool VcxprojGenerator::generate_vcxproj(const Project& project, const Solution& 
     }
 
     // Save to file
-    bool saved = doc.save_file(output_path.c_str(), "  ", pugi::format_default | pugi::format_write_bom);
+    bool saved = doc.save_file(fsio::io(output_path).c_str(), "  ", pugi::format_default | pugi::format_write_bom);
     if (!saved) {
         return false;
     }
@@ -2014,7 +2054,7 @@ bool VcxprojGenerator::generate_vcxproj_filters(const Project& project, const st
 
     fs::path filters_path = vcxproj_path;
     filters_path += ".filters";
-    if (!doc.save_file(filters_path.string().c_str(), "  ", pugi::format_default | pugi::format_write_bom)) {
+    if (!doc.save_file(fsio::io(filters_path).c_str(), "  ", pugi::format_default | pugi::format_write_bom)) {
         return false;
     }
     record_generated_output(filters_path);
@@ -2022,7 +2062,7 @@ bool VcxprojGenerator::generate_vcxproj_filters(const Project& project, const st
 }
 
 bool VcxprojGenerator::generate_sln(const Solution& solution, const std::string& output_path) {
-    std::ofstream file(output_path);
+    std::ofstream file(fsio::io(output_path));
     if (!file.is_open()) {
         return false;
     }
@@ -2262,7 +2302,7 @@ bool VcxprojGenerator::generate_slnx(const Solution& solution, const std::string
     }
 
     // Save to file with tab indentation
-    if (!doc.save_file(output_path.c_str(), "\t", pugi::format_default)) {
+    if (!doc.save_file(fsio::io(output_path).c_str(), "\t", pugi::format_default)) {
         return false;
     }
     record_generated_output(output_path);
@@ -2304,9 +2344,9 @@ bool VcxprojGenerator::generate(Solution& solution, const std::string& output_di
     }
 
     // Create output directory if it doesn't exist
-    if (!output_dir.empty() && !fs::exists(output_dir)) {
+    if (!output_dir.empty() && !fsio::exists(output_dir)) {
         try {
-            fs::create_directories(output_dir);
+            fsio::create_directories(output_dir);
         } catch (const std::exception& e) {
             std::cerr << "Error: Failed to create output directory: " << e.what() << "\n";
             return false;
@@ -2320,9 +2360,9 @@ bool VcxprojGenerator::generate(Solution& solution, const std::string& output_di
     fs::path effective_build_root = build_dir_.empty()
         ? fs::path(output_dir.empty() ? "." : output_dir)
         : fs::path(output_dir.empty() ? "." : output_dir) / build_dir_;
-    if (!fs::exists(effective_build_root)) {
+    if (!fsio::exists(effective_build_root)) {
         try {
-            fs::create_directories(effective_build_root);
+            fsio::create_directories(effective_build_root);
         } catch (const std::exception& e) {
             std::cerr << "Error: Failed to create build directory "
                       << effective_build_root << ": " << e.what() << "\n";

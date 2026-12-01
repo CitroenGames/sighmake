@@ -141,7 +141,7 @@ static fs::path resolve_from_dir(const fs::path& base_dir, const std::string& pa
 
 static std::string relative_path_string(const fs::path& target, const fs::path& from) {
     std::error_code ec;
-    fs::path relative = fs::relative(target, from, ec);
+    fs::path relative = fsio::relative(target, from, ec);
     if (ec) {
         relative = target;
     }
@@ -152,7 +152,7 @@ static std::string relative_path_string(const fs::path& target, const fs::path& 
 
 static std::vector<std::string> read_include_directives(const fs::path& file_path) {
     std::vector<std::string> includes;
-    std::ifstream file(file_path);
+    std::ifstream file(fsio::io(file_path));
     if (!file.is_open()) return includes;
 
     static const std::regex include_re(R"(^\s*#\s*include\s*[<"]([^>"]+)[>"])");
@@ -172,7 +172,7 @@ static std::vector<std::string> read_include_directives(const fs::path& file_pat
 
 static bool include_exists_under(const fs::path& root, const std::string& include_path) {
     std::error_code ec;
-    return fs::exists((root / fs::path(include_path)).lexically_normal(), ec);
+    return fsio::exists((root / fs::path(include_path)).lexically_normal(), ec);
 }
 
 static bool config_has_include_root(const Configuration& cfg,
@@ -221,7 +221,7 @@ static std::vector<fs::path> common_solution_include_roots(const fs::path& solut
     std::vector<fs::path> existing;
     for (auto& root : roots) {
         std::error_code ec;
-        if (fs::is_directory(root, ec)) {
+        if (fsio::is_directory(root, ec)) {
             existing.push_back(root.lexically_normal());
         }
     }
@@ -257,7 +257,7 @@ static void infer_solution_local_include_dirs(Solution& solution, const fs::path
 
             fs::path source_path = resolve_from_dir(project_dir, source.path);
             std::error_code ec;
-            if (!fs::is_regular_file(source_path, ec)) {
+            if (!fsio::is_regular_file(source_path, ec)) {
                 continue;
             }
 
@@ -411,7 +411,7 @@ static bool looks_like_file_path(const std::string& token) {
                     // Make absolute relative to from_dir
                     fs::path abs_path = fs::absolute(fs::path(from_dir) / p);
                     // Make relative to to_dir
-                    fs::path rel_path = fs::relative(abs_path, to_dir);
+                    fs::path rel_path = fsio::relative(abs_path, to_dir);
 
                     std::string new_path = rel_path.string();
                     std::replace(new_path.begin(), new_path.end(), '/', '\\');
@@ -451,7 +451,7 @@ static PropSheetSettings read_props_file(const std::string& filepath) {
     PropSheetSettings settings;
     pugi::xml_document doc;
 
-    if (!doc.load_file(filepath.c_str())) {
+    if (!doc.load_file(fsio::io(filepath).c_str())) {
         std::cerr << "Warning: Failed to load property sheet: " << filepath << std::endl;
         return settings;
     }
@@ -540,7 +540,7 @@ static bool should_import(const std::string& condition, const fs::path& base_dir
         std::string path_str = match[1].str();
         if (path_str.find("$(") != std::string::npos) return true;
         fs::path resolved = (base_dir / path_str).lexically_normal();
-        return fs::exists(resolved);
+        return fsio::exists(resolved);
     }
     return true;
 }
@@ -549,7 +549,7 @@ Project VcxprojReader::read_vcxproj(const std::string& filepath) {
     Project project;
     pugi::xml_document doc;
 
-    pugi::xml_parse_result result = doc.load_file(filepath.c_str());
+    pugi::xml_parse_result result = doc.load_file(fsio::io(filepath).c_str());
     if (!result) {
         throw std::runtime_error("Failed to parse vcxproj: " + std::string(result.description()));
     }
@@ -1221,7 +1221,7 @@ Project VcxprojReader::read_vcxproj(const std::string& filepath) {
     std::map<std::string, std::string> file_filters;
     {
         pugi::xml_document filters_doc;
-        if (filters_doc.load_file((filepath + ".filters").c_str())) {
+        if (filters_doc.load_file(fsio::io(filepath + ".filters").c_str())) {
             for (auto group : filters_doc.child("Project").children("ItemGroup")) {
                 for (auto item : group.children()) {
                     const std::string kind = item.name();
@@ -1502,7 +1502,7 @@ static fs::path resolve_solution_project_path(const fs::path& sln_dir, const std
         ? raw_path
         : (sln_dir / raw_path).lexically_normal();
 
-    if (fs::exists(direct)) {
+    if (fsio::exists(direct)) {
         return direct.lexically_normal();
     }
 
@@ -1524,16 +1524,16 @@ static fs::path resolve_solution_project_path(const fs::path& sln_dir, const std
         }
 
         fs::path rebased = (sln_dir / tail).lexically_normal();
-        if (fs::exists(rebased)) {
+        if (fsio::exists(rebased)) {
             return rebased;
         }
     }
 
     std::error_code ec;
-    if (fs::exists(sln_dir, ec)) {
+    if (fsio::exists(sln_dir, ec)) {
         std::string target_lower = to_lower(raw_path.filename().string());
 
-        for (fs::recursive_directory_iterator it(sln_dir, fs::directory_options::skip_permission_denied, ec), end;
+        for (fs::recursive_directory_iterator it(fsio::io(sln_dir), fs::directory_options::skip_permission_denied, ec), end;
              !ec && it != end; it.increment(ec)) {
             if (!it->is_regular_file(ec)) {
                 continue;
@@ -1541,7 +1541,7 @@ static fs::path resolve_solution_project_path(const fs::path& sln_dir, const std
 
             std::string candidate_name = to_lower(it->path().filename().string());
             if (candidate_name == target_lower) {
-                return it->path().lexically_normal();
+                return fsio::logical(it->path()).lexically_normal();
             }
         }
     }
@@ -1551,7 +1551,7 @@ static fs::path resolve_solution_project_path(const fs::path& sln_dir, const std
 
 static std::string path_relative_to_solution(const fs::path& path, const fs::path& sln_dir) {
     std::error_code ec;
-    fs::path rel = fs::relative(path, sln_dir, ec);
+    fs::path rel = fsio::relative(path, sln_dir, ec);
     if (!ec && !rel.empty()) {
         return rel.string();
     }
@@ -1560,7 +1560,7 @@ static std::string path_relative_to_solution(const fs::path& path, const fs::pat
 
 static std::string path_relative_to_base_for_include(const fs::path& path, const fs::path& base_dir) {
     std::error_code ec;
-    fs::path rel = fs::relative(path, base_dir, ec);
+    fs::path rel = fsio::relative(path, base_dir, ec);
     if (ec || rel.empty()) {
         rel = path;
     }
@@ -1669,7 +1669,7 @@ static std::optional<std::string> resolve_slnx_reference(
 Solution SlnReader::read_sln(const std::string& filepath) {
     Solution solution;
 
-    std::ifstream file(filepath);
+    std::ifstream file(fsio::io(filepath));
     if (!file.is_open()) {
         throw std::runtime_error("Cannot open solution file: " + filepath);
     }
@@ -1717,7 +1717,7 @@ Solution SlnReader::read_sln(const std::string& filepath) {
     for (const auto& proj_info : projects) {
         fs::path proj_path = resolve_solution_project_path(sln_dir, proj_info.path);
 
-        if (fs::exists(proj_path)) {
+        if (fsio::exists(proj_path)) {
             try {
                 Project proj = read_project_file(proj_path.string());
                 proj.name = proj_info.name;
@@ -1781,7 +1781,7 @@ Solution SlnReader::read_slnx(const std::string& filepath) {
     Solution solution;
 
     pugi::xml_document doc;
-    pugi::xml_parse_result result = doc.load_file(filepath.c_str());
+    pugi::xml_parse_result result = doc.load_file(fsio::io(filepath).c_str());
     if (!result) {
         throw std::runtime_error("Failed to parse slnx: " + std::string(result.description()));
     }
@@ -1865,7 +1865,7 @@ Solution SlnReader::read_slnx(const std::string& filepath) {
     for (const auto& proj_info : projects) {
         fs::path proj_path = resolve_solution_project_path(sln_dir, proj_info.path);
 
-        if (fs::exists(proj_path)) {
+        if (fsio::exists(proj_path)) {
             try {
                 Project proj = read_project_file(proj_path.string());
                 SlnProject loaded_info = proj_info;
@@ -2799,7 +2799,7 @@ void BuildscriptWriter::write_project_content(std::ostream& out, const Project& 
                     abs_out_dir = abs_out_dir.lexically_normal();
 
                     // Make it relative to buildscript location
-                    fs::path relative_out = fs::relative(abs_out_dir, buildscript_dir);
+                    fs::path relative_out = fsio::relative(abs_out_dir, buildscript_dir);
 
                     converted_out_dir = relative_out.string();
                     std::replace(converted_out_dir.begin(), converted_out_dir.end(), '/', '\\');
@@ -2837,7 +2837,7 @@ void BuildscriptWriter::write_project_content(std::ostream& out, const Project& 
                     abs_int_dir = abs_int_dir.lexically_normal();
 
                     // Make it relative to buildscript location
-                    fs::path relative_int = fs::relative(abs_int_dir, buildscript_dir);
+                    fs::path relative_int = fsio::relative(abs_int_dir, buildscript_dir);
 
                     converted_int_dir = relative_int.string();
                     std::replace(converted_int_dir.begin(), converted_int_dir.end(), '/', '\\');
@@ -3521,7 +3521,7 @@ void BuildscriptWriter::write_project_content(std::ostream& out, const Project& 
 bool BuildscriptWriter::write_buildscript(const Project& project, const std::string& filepath,
                                          const std::vector<std::string>& configurations,
                                          const std::vector<std::string>& platforms) {
-    std::ofstream out(filepath);
+    std::ofstream out(fsio::io(filepath));
     if (!out.is_open()) {
         return false;
     }
@@ -3629,7 +3629,7 @@ bool BuildscriptWriter::write_solution_buildscripts(const Solution& solution, co
 
         std::cout << "  Generating merged: " << merged_path.string() << "\n";
 
-        std::ofstream merged_out(merged_path);
+        std::ofstream merged_out(fsio::io(merged_path));
         if (!merged_out.is_open()) {
             std::cerr << "Error: Failed to create merged buildscript: " << merged_path.string() << "\n";
             return false;
@@ -3657,7 +3657,7 @@ bool BuildscriptWriter::write_solution_buildscripts(const Solution& solution, co
             root_buildscript_dir = ".";
         }
         bool append_to_merged_root = !merged_project_indices.empty();
-        std::ofstream root_out(root_buildscript,
+        std::ofstream root_out(fsio::io(root_buildscript),
                                append_to_merged_root ? std::ios::app : std::ios::out);
         if (!root_out.is_open()) {
             std::cerr << "Error: Failed to create root buildscript: " << root_buildscript.string() << "\n";

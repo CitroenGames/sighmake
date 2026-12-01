@@ -19,7 +19,7 @@ fs::path normalize_path(const fs::path& path) {
     std::error_code ec;
     fs::path absolute = fs::absolute(path, ec);
     if (ec) absolute = path;
-    fs::path canonical = fs::weakly_canonical(absolute, ec);
+    fs::path canonical = fsio::weakly_canonical(absolute, ec);
     return (ec ? absolute : canonical).lexically_normal();
 }
 
@@ -54,7 +54,7 @@ std::string relative_entry(const fs::path& directory, const fs::path& file) {
 using Sections = std::map<std::string, std::vector<std::string>>;
 
 bool read_manifest(const fs::path& manifest_path, Sections& sections) {
-    std::ifstream in(manifest_path, std::ios::binary);
+    std::ifstream in(fsio::io(manifest_path), std::ios::binary);
     if (!in) return false;
     std::string line;
     std::string current;
@@ -87,20 +87,20 @@ std::string format_manifest(const Sections& sections) {
 
 bool write_if_changed(const fs::path& path, const std::string& content) {
     {
-        std::ifstream in(path, std::ios::binary);
+        std::ifstream in(fsio::io(path), std::ios::binary);
         if (in) {
             const std::string existing((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
             if (existing == content) return true;
         }
     }
-    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    std::ofstream out(fsio::io(path), std::ios::binary | std::ios::trunc);
     if (!out) return false;
     out << content;
     return static_cast<bool>(out);
 }
 
 std::string read_head(const fs::path& file, size_t size) {
-    std::ifstream in(file, std::ios::binary);
+    std::ifstream in(fsio::io(file), std::ios::binary);
     if (!in) return {};
     std::string head(size, '\0');
     in.read(&head[0], static_cast<std::streamsize>(head.size()));
@@ -114,7 +114,7 @@ bool ends_with_text(const std::string& text, const std::string& suffix) {
 
 // FNV-1a 64 over the file content, as 16 hex digits. Empty when the file cannot be read.
 std::string content_hash(const fs::path& file) {
-    std::ifstream in(file, std::ios::binary);
+    std::ifstream in(fsio::io(file), std::ios::binary);
     if (!in) return {};
     uint64_t hash = 1469598103934665603ull;
     char buffer[8192];
@@ -156,7 +156,7 @@ bool matches_headerless_fingerprint(const fs::path& file, const std::string& nam
         const size_t line_start = head.find_first_not_of("\r\n");
         if (line_start == std::string::npos ||
             head.compare(line_start, 37, "Microsoft Visual Studio Solution File") != 0) return false;
-        std::ifstream in(file, std::ios::binary);
+        std::ifstream in(fsio::io(file), std::ios::binary);
         const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         return text.find("SolutionGuid") == std::string::npos &&
                text.find("HideSolutionNode = FALSE") != std::string::npos;
@@ -239,7 +239,7 @@ StaleOutputReport reconcile_generated_outputs(const OutputManifestScope& scope,
     };
 
     std::error_code ec;
-    if (!fs::is_directory(directory, ec)) return report;
+    if (!fsio::is_directory(directory, ec)) return report;
 
     Sections sections;
     report.had_previous_manifest = read_manifest(manifest_path, sections);
@@ -274,7 +274,7 @@ StaleOutputReport reconcile_generated_outputs(const OutputManifestScope& scope,
     auto same_file_as_produced = [&](const fs::path& path) {
         for (const auto& p : produced_paths) {
             std::error_code eq_ec;
-            if (fs::equivalent(path, p, eq_ec)) return true;
+            if (fsio::equivalent(path, p, eq_ec)) return true;
         }
         return false;
     };
@@ -285,7 +285,7 @@ StaleOutputReport reconcile_generated_outputs(const OutputManifestScope& scope,
         if (current_keys.count(key) || other_keys.count(key)) continue;
         const fs::path path = directory / fs::path(entry);
         std::error_code st_ec;
-        const auto status = fs::symlink_status(path, st_ec);
+        const auto status = fsio::symlink_status(path, st_ec);
         if (st_ec || !fs::exists(status)) continue;  // already gone
         if (!fs::is_regular_file(status) || same_file_as_produced(path)) continue;
         if (options.keep_stale) {
@@ -304,7 +304,7 @@ StaleOutputReport reconcile_generated_outputs(const OutputManifestScope& scope,
             continue;
         }
         std::error_code rm_ec;
-        if (fs::remove(path, rm_ec) && !rm_ec) {
+        if (fsio::remove(path, rm_ec) && !rm_ec) {
             report.removed.push_back(entry);
         } else {
             report.failed.push_back(entry);
@@ -324,18 +324,19 @@ StaleOutputReport reconcile_generated_outputs(const OutputManifestScope& scope,
         std::vector<std::pair<fs::path, std::string>> candidates;
         std::function<void(const fs::path&, int)> scan = [&](const fs::path& dir, int depth) {
             std::error_code it_ec;
-            for (fs::directory_iterator it(dir, it_ec), end; !it_ec && it != end; it.increment(it_ec)) {
+            for (fs::directory_iterator it(fsio::io(dir), it_ec), end; !it_ec && it != end; it.increment(it_ec)) {
                 std::error_code type_ec;
                 const auto status = it->symlink_status(type_ec);
                 if (type_ec) continue;
+                const fs::path entry_path = fsio::logical(it->path());
                 if (fs::is_directory(status)) {
-                    if (depth > 0) scan(it->path(), depth - 1);
+                    if (depth > 0) scan(entry_path, depth - 1);
                     continue;
                 }
                 if (!fs::is_regular_file(status)) continue;
-                const std::string rel = relative_entry(directory, it->path().lexically_normal());
+                const std::string rel = relative_entry(directory, entry_path.lexically_normal());
                 if (rel.empty() || listed_keys.count(entry_key(rel))) continue;
-                if (scope.probable_output(it->path(), rel)) candidates.emplace_back(it->path(), rel);
+                if (scope.probable_output(entry_path, rel)) candidates.emplace_back(entry_path, rel);
             }
         };
         scan(directory, scope.probable_search_depth);
@@ -347,7 +348,7 @@ StaleOutputReport reconcile_generated_outputs(const OutputManifestScope& scope,
                 !looks_generated_by_sighmake(path, rel)) continue;
             if (options.prune_unlisted && !options.keep_stale) {
                 std::error_code rm_ec;
-                if (fs::remove(path, rm_ec) && !rm_ec) report.unlisted_removed.push_back(rel);
+                if (fsio::remove(path, rm_ec) && !rm_ec) report.unlisted_removed.push_back(rel);
                 else report.failed.push_back(rel);
             } else {
                 report.unlisted.push_back(rel);

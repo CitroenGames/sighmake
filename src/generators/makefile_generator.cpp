@@ -387,7 +387,7 @@ static bool write_target_receipt_support(
 
     const fs::path py_script_path = directory / "write-sighmake-target-receipt.py";
     {
-        std::ofstream script(py_script_path, std::ios::binary | std::ios::trunc);
+        std::ofstream script(fsio::io(py_script_path), std::ios::binary | std::ios::trunc);
         if (!script) return false;
         record_generated_output(py_script_path);
         script << R"PY(import argparse
@@ -519,7 +519,7 @@ if __name__ == "__main__":
 
     const fs::path ps_script_path = directory / "Write-SighmakeTargetReceipt.ps1";
     {
-        std::ofstream script(ps_script_path, std::ios::binary | std::ios::trunc);
+        std::ofstream script(fsio::io(ps_script_path), std::ios::binary | std::ios::trunc);
         if (!script) return false;
         record_generated_output(ps_script_path);
         script << R"PS([CmdletBinding()]
@@ -613,7 +613,7 @@ try {
             std::tie(right.stage_path, right.name, right.source);
     });
     const fs::path metadata_path = directory / (project.name + ".runtime-dependencies.txt");
-    std::ofstream metadata(metadata_path, std::ios::binary | std::ios::trunc);
+    std::ofstream metadata(fsio::io(metadata_path), std::ios::binary | std::ios::trunc);
     if (!metadata) return false;
     record_generated_output(metadata_path);
     for (const RuntimeDependency& dependency : dependencies) {
@@ -672,8 +672,8 @@ std::string MakefileGenerator::compute_relative_path(const std::string& path, co
             makefile_dir.string().find("$(") == std::string::npos) {
             std::error_code target_ec;
             std::error_code base_ec;
-            fs::path canonical_target = fs::weakly_canonical(abs_target, target_ec);
-            fs::path canonical_base = fs::weakly_canonical(abs_base, base_ec);
+            fs::path canonical_target = fsio::weakly_canonical(abs_target, target_ec);
+            fs::path canonical_base = fsio::weakly_canonical(abs_base, base_ec);
             if (!target_ec && !base_ec &&
                 !canonical_target.empty() && !canonical_base.empty()) {
                 abs_target = std::move(canonical_target);
@@ -800,7 +800,7 @@ static std::string resolve_pch_header(const std::string& header, const Project& 
     }
     for (const auto& candidate : candidates) {
         std::error_code ec;
-        if (fs::is_regular_file(candidate, ec)) return candidate.lexically_normal().generic_string();
+        if (fsio::is_regular_file(candidate, ec)) return candidate.lexically_normal().generic_string();
     }
     return header;
 }
@@ -830,6 +830,75 @@ std::tuple<std::string, std::string> MakefileGenerator::get_file_pch_mode(
 }
 
 // Get all compiler flags for a configuration
+// Target-architecture flags of one configuration: canonical architecture -> (compile flags, link flags).
+// Ordered by architecture name so the output is deterministic.
+using ArchFlagSet = std::map<std::string, std::pair<std::string, std::string>>;
+
+// `simd` (x86 and x86_64 only, see gnu_simd_flags) and the if(<arch>) blocks of a configuration.
+static ArchFlagSet collect_arch_flags(const Project& project, const Configuration& config, const std::string& config_key) {
+    ArchFlagSet result;
+    auto append = [](std::string& target, const std::string& text) {
+        if (text.empty()) return;
+        if (!target.empty()) target += " ";
+        target += text;
+    };
+    const std::string& simd = config.cl_compile.enhanced_instruction_set;
+    if (!simd.empty()) {
+        bool known = true;
+        for (const char* arch : {"x86", "x86_64"}) {
+            append(result[arch].first, gnu_simd_flags(simd, arch, &known));
+        }
+        if (!known) {
+            static std::set<std::string> warned;
+            if (warned.insert(project.name + "|" + simd).second) {
+                std::cerr << "Warning: simd = " << simd << " (project " << project.name << ", " << config_key
+                          << ") has no GCC/Clang equivalent; the Makefile output ignores it\n";
+            }
+        }
+    }
+    for (const auto& [arch, entry] : config.arch_settings) {
+        auto& flags = result[arch];
+        append(flags.first, entry.cflags);
+        for (const auto& def : entry.defines) append(flags.first, "-D" + def);
+        append(flags.second, entry.ldflags);
+    }
+    for (auto it = result.begin(); it != result.end();) {
+        if (it->second.first.empty() && it->second.second.empty()) it = result.erase(it);
+        else ++it;
+    }
+    return result;
+}
+
+// Writes SIGHMAKE_TARGET_ARCH (x86_64, x86, arm64, arm, or the compiler's own name for anything
+// else) and SIGHMAKE_ARCH_FLAGS / SIGHMAKE_ARCH_LDFLAGS for it. Android takes the architecture from
+// ANDROID_ABI; other targets ask the compiler (`-dumpmachine`, which GCC and Clang both support), so
+// a cross compiler set with CXX=... gets its own target's flags. SIGHMAKE_TARGET_ARCH=... on the make
+// command line overrides the detection.
+static void write_target_arch_flags(std::ostream& out, const ArchFlagSet& flags, bool android,
+                                    const std::string& probe_compiler) {
+    out << "# Target architecture (simd and if(<architecture>) blocks); override with SIGHMAKE_TARGET_ARCH=...\n";
+    if (android) {
+        out << "SIGHMAKE_TARGET_ARCH := $(if $(filter arm64-v8a,$(ANDROID_ABI)),arm64,$(if $(filter armeabi-v7a,$(ANDROID_ABI)),arm,"
+               "$(if $(filter x86_64,$(ANDROID_ABI)),x86_64,$(if $(filter x86,$(ANDROID_ABI)),x86,$(ANDROID_ABI)))))\n";
+    } else {
+        out << "ifeq ($(origin SIGHMAKE_TARGET_ARCH),undefined)\n";
+        out << "  SIGHMAKE_TARGET_MACHINE := $(firstword $(subst -, ,$(shell " << probe_compiler << " -dumpmachine 2>/dev/null)))\n";
+        out << "  SIGHMAKE_TARGET_ARCH := $(if $(filter x86_64 amd64,$(SIGHMAKE_TARGET_MACHINE)),x86_64,"
+               "$(if $(filter i386 i486 i586 i686,$(SIGHMAKE_TARGET_MACHINE)),x86,"
+               "$(if $(filter aarch64 arm64,$(SIGHMAKE_TARGET_MACHINE)),arm64,"
+               "$(if $(filter arm%,$(SIGHMAKE_TARGET_MACHINE)),arm,$(SIGHMAKE_TARGET_MACHINE)))))\n";
+        out << "endif\n";
+    }
+    out << "SIGHMAKE_ARCH_FLAGS :=\n";
+    out << "SIGHMAKE_ARCH_LDFLAGS :=\n";
+    for (const auto& [arch, entry] : flags) {
+        out << "ifeq ($(SIGHMAKE_TARGET_ARCH)," << arch << ")\n";
+        if (!entry.first.empty()) out << "  SIGHMAKE_ARCH_FLAGS += " << entry.first << "\n";
+        if (!entry.second.empty()) out << "  SIGHMAKE_ARCH_LDFLAGS += " << entry.second << "\n";
+        out << "endif\n";
+    }
+}
+
 std::string MakefileGenerator::get_compiler_flags(const Configuration& config, const Project& project,
                                                    const std::filesystem::path& makefile_dir, bool c_flags,
                                                    const std::string& config_name,
@@ -1065,7 +1134,7 @@ bool MakefileGenerator::generate_external_cmake_makefile(const Project& project,
     const std::string cmake_source = ext.source_subdir.empty() ? "$(EXT_SOURCE)"
                                                                : "$(EXT_SOURCE)/" + ext.source_subdir;
 
-    std::ofstream out(output_path);
+    std::ofstream out(fsio::io(output_path));
     if (!out) {
         std::cerr << "Error: Failed to create Makefile: " << output_path << "\n";
         return false;
@@ -1386,7 +1455,7 @@ bool MakefileGenerator::generate_android_apk_makefile(const Project& project, co
     if (!apk.manifest.empty()) {
         // A custom manifest may use ${NAME} / ${NAME:-default}; those are expanded here (from -D and
         // find_package variables) into a copy next to the makefiles. A manifest without them is used in place.
-        std::ifstream source(apk.manifest, std::ios::binary);
+        std::ifstream source(fsio::io(apk.manifest), std::ios::binary);
         if (!source) {
             std::cerr << "Error: Cannot read android_manifest " << apk.manifest << "\n";
             return false;
@@ -1396,7 +1465,7 @@ bool MakefileGenerator::generate_android_apk_makefile(const Project& project, co
             manifest_path = compute_relative_path(apk.manifest, makefile_dir);
         } else {
             const std::string manifest_name = project.name + "." + config_name + ".AndroidManifest.xml";
-            std::ofstream manifest(makefile_dir / manifest_name, std::ios::binary);
+            std::ofstream manifest(fsio::io(makefile_dir / manifest_name), std::ios::binary);
             if (!manifest) {
                 std::cerr << "Error: Failed to write " << (makefile_dir / manifest_name).string() << "\n";
                 return false;
@@ -1408,7 +1477,7 @@ bool MakefileGenerator::generate_android_apk_makefile(const Project& project, co
         }
     } else {
         const std::string manifest_name = project.name + "." + config_name + ".AndroidManifest.xml";
-        std::ofstream manifest(makefile_dir / manifest_name);
+        std::ofstream manifest(fsio::io(makefile_dir / manifest_name));
         if (!manifest) {
             std::cerr << "Error: Failed to write " << (makefile_dir / manifest_name).string() << "\n";
             return false;
@@ -1431,7 +1500,7 @@ bool MakefileGenerator::generate_android_apk_makefile(const Project& project, co
         }
     }
 
-    std::ofstream out(output_path);
+    std::ofstream out(fsio::io(output_path));
     if (!out) {
         std::cerr << "Error: Failed to create Makefile: " << output_path << "\n";
         return false;
@@ -1726,7 +1795,7 @@ bool MakefileGenerator::generate_makefile_with_lookup(const Project& project, co
                 dotnet_platform = platform;
             }
         }
-        std::ofstream csharp_out(output_path);
+        std::ofstream csharp_out(fsio::io(output_path));
         if (!csharp_out) {
             std::cerr << "Error: Failed to create Makefile: " << output_path << "\n";
             return false;
@@ -1736,12 +1805,21 @@ bool MakefileGenerator::generate_makefile_with_lookup(const Project& project, co
         csharp_out << "# Generated by sighmake\n\n";
         csharp_out << "DOTNET ?= dotnet\n";
         csharp_out << "TARGET = " << csproj << "\n\n";
+        // dotnet leaves build servers running (MSBuild worker nodes, the compiler server), and they inherit every
+        // descriptor the recipe has. GNU make 3.81 (the macOS system make) hands its jobserver pipe to ordinary recipes
+        // and reads that pipe to end of file when it exits, so `make -j` waited until the servers timed out.
+        csharp_out << "# Build servers that dotnet leaves running must not inherit make's jobserver pipe or other descriptors of the caller.\n";
+        csharp_out << "ifneq ($(OS),Windows_NT)\n";
+        csharp_out << "DOTNET_CLOSE_FDS = 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&-\n";
+        csharp_out << "endif\n\n";
         csharp_out << ".PHONY: all clean\n";
         csharp_out << ".DEFAULT_GOAL := all\n\n";
         csharp_out << "all:\n";
-        csharp_out << "\t$(DOTNET) build \"" << csproj << "\" -c " << csharp_config << " -p:Platform=" << dotnet_platform << "\n\n";
+        csharp_out << "\t$(DOTNET) build \"" << csproj << "\" -c " << csharp_config << " -p:Platform=" << dotnet_platform
+                   << " $(DOTNET_CLOSE_FDS)\n\n";
         csharp_out << "clean:\n";
-        csharp_out << "\t$(DOTNET) clean \"" << csproj << "\" -c " << csharp_config << " -p:Platform=" << dotnet_platform << "\n";
+        csharp_out << "\t$(DOTNET) clean \"" << csproj << "\" -c " << csharp_config << " -p:Platform=" << dotnet_platform
+                   << " $(DOTNET_CLOSE_FDS)\n";
         csharp_out.close();
         std::cout << "Generated: " << output_path << "\n";
         return true;
@@ -1817,7 +1895,7 @@ bool MakefileGenerator::generate_makefile_with_lookup(const Project& project, co
     std::string target = out_dir + target_name + target_ext;
 
     // Open output file
-    std::ofstream out(output_path);
+    std::ofstream out(fsio::io(output_path));
     if (!out) {
         std::cerr << "Error: Failed to create Makefile: " << output_path << "\n";
         return false;
@@ -1999,6 +2077,24 @@ bool MakefileGenerator::generate_makefile_with_lookup(const Project& project, co
     std::string ldflags = get_linker_flags(config, makefile_dir, android);
     std::string ldlibs = get_linker_libs(config, makefile_dir);
 
+    // Flags that depend on the target architecture: `simd` (x86 targets only) and the cflags,
+    // ldflags and defines of if(x86_64)/if(arm64)/... blocks. The architecture is decided when make
+    // runs, so a makefile serves every compiler target (and every ANDROID_ABI); see
+    // write_target_arch_flags. Empty for projects without either, whose makefiles stay unchanged.
+    const ArchFlagSet arch_flags = collect_arch_flags(project, config, config_key);
+    const bool has_arch_flags = !arch_flags.empty();
+    std::string arch_stamp;  // Recorded in the command-line stamps, so a change rebuilds
+    for (const auto& [arch, entry] : arch_flags) {
+        arch_stamp += " [" + arch + ": " + entry.first + (entry.second.empty() ? "" : " | ld: " + entry.second) + "]";
+    }
+    bool has_arch_ldflags = false;
+    for (const auto& [arch, entry] : arch_flags) has_arch_ldflags = has_arch_ldflags || !entry.second.empty();
+    if (has_arch_flags) {
+        cxxflags += " $(SIGHMAKE_ARCH_FLAGS)";
+        cflags += " $(SIGHMAKE_ARCH_FLAGS)";
+    }
+    if (has_arch_ldflags) ldflags += (ldflags.empty() ? "" : " ") + std::string("$(SIGHMAKE_ARCH_LDFLAGS)");
+
     struct ArchiveEntry {
         std::string project_name;
         std::string path;
@@ -2167,6 +2263,11 @@ bool MakefileGenerator::generate_makefile_with_lookup(const Project& project, co
             << " -x c - -shared -nostdlib -Wl,-Bsymbolic-functions -o /dev/null 2>/dev/null"
             << " && echo -Wl,-Bsymbolic-functions)\n";
         out << "endif\n";
+    }
+    if (has_arch_flags && (has_cpp_files || has_objcxx_files || has_c_files || links_binary)) {
+        // $(CXX)/$(CC), not the default driver: a CXX=... override names the compiler whose target counts.
+        const std::string probe = (has_cpp_files || has_objcxx_files || (links_binary && links_with_cxx)) ? "$(CXX)" : "$(CC)";
+        write_target_arch_flags(out, arch_flags, android, probe);
     }
     if (has_cpp_files || has_objcxx_files) {
         out << "SIGHMAKE_CXXFLAGS = " << cxxflags << "\n";
@@ -2364,9 +2465,9 @@ bool MakefileGenerator::generate_makefile_with_lookup(const Project& project, co
         for (char ch : config_key) cfg_tag += std::isalnum(static_cast<unsigned char>(ch)) ? ch : '-';
         auto stamp_file = [&](const char* lang) { return std::string("sighmake-") + lang + "." + cfg_tag + ".flags"; };
         std::string objcxx_extra = config.cl_compile.objcxx_flags.empty() ? "" : " " + config.cl_compile.objcxx_flags;
-        if (stamp_cxx) stamps.push_back({"SIGHMAKE_CXX_STAMP", stamp_file("cxx"), cxx_cmd + " " + cxxflags + pch_stamp_suffix + per_file_cxx + deployment_stamp});
-        if (stamp_c) stamps.push_back({"SIGHMAKE_C_STAMP", stamp_file("c"), cc_cmd + " " + cflags + pch_stamp_suffix + per_file_c + deployment_stamp});
-        if (stamp_objcxx) stamps.push_back({"SIGHMAKE_OBJCXX_STAMP", stamp_file("objcxx"), cxx_cmd + " " + cxxflags + objcxx_extra + per_file_objcxx + deployment_stamp});
+        if (stamp_cxx) stamps.push_back({"SIGHMAKE_CXX_STAMP", stamp_file("cxx"), cxx_cmd + " " + cxxflags + pch_stamp_suffix + per_file_cxx + deployment_stamp + arch_stamp});
+        if (stamp_c) stamps.push_back({"SIGHMAKE_C_STAMP", stamp_file("c"), cc_cmd + " " + cflags + pch_stamp_suffix + per_file_c + deployment_stamp + arch_stamp});
+        if (stamp_objcxx) stamps.push_back({"SIGHMAKE_OBJCXX_STAMP", stamp_file("objcxx"), cxx_cmd + " " + cxxflags + objcxx_extra + per_file_objcxx + deployment_stamp + arch_stamp});
         if (stamp_nasm) stamps.push_back({"SIGHMAKE_NASM_STAMP", stamp_file("nasm"), nasm_cmd + " " + nasmflags_text});
         if (stamp_link) {
             std::string link_text;
@@ -2379,6 +2480,7 @@ bool MakefileGenerator::generate_makefile_with_lookup(const Project& project, co
             }
             if (symbols == MakefileSymbols::Separate && config.config_type != "StaticLibrary") link_text += " [debug_symbols=separate]";
             link_text += deployment_stamp;
+            if (has_arch_ldflags) link_text += arch_stamp;
             stamps.push_back({"SIGHMAKE_LINK_STAMP", stamp_file("link"), link_text});
         }
 
@@ -2395,12 +2497,12 @@ bool MakefileGenerator::generate_makefile_with_lookup(const Project& project, co
             std::error_code ec;
             std::string existing;
             {
-                std::ifstream in(stamp_path, std::ios::binary);
+                std::ifstream in(fsio::io(stamp_path), std::ios::binary);
                 if (in) existing.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
             }
             if (existing != content) {
-                fs::create_directories(stamp_dir, ec);
-                std::ofstream sf(stamp_path, std::ios::binary | std::ios::trunc);
+                fsio::create_directories(stamp_dir, ec);
+                std::ofstream sf(fsio::io(stamp_path), std::ios::binary | std::ios::trunc);
                 sf << content;
                 if (!sf) continue;
             }
@@ -2611,15 +2713,17 @@ bool MakefileGenerator::generate_makefile_with_lookup(const Project& project, co
     // Symbols of executables and shared libraries: stripped after linking (`strip`, default Release
     // only), or split into a separate file (debug_symbols = separate). Embedded symbols stay.
     // Linux: <binary>.debug linked with a .gnu_debuglink section; macOS: <binary>.dSYM.
+    // macOS strips with `-x` (local symbols only), executables included: a plain `strip` also removes the exported global symbols, and
+    // an executable's exported operator new/delete replacements are how libc++ binds to them (without them the library allocates with the
+    // system operators while the executable's own code uses its replacement: pointer being freed was not allocated).
     if (config.config_type == "Application" || config.config_type == "DynamicLibrary" || config.config_type == "Driver") {
-        const bool dylib = config.config_type == "DynamicLibrary";
         if (symbols == MakefileSymbols::None) {
             if (android) {
                 // Host strip can't handle Android ELF binaries; use the NDK's llvm-strip
                 out << "\t$(STRIP) --strip-unneeded " << at_arg << "\n";
             } else {
 #ifdef __APPLE__
-                out << "\t$(STRIP) " << (dylib ? "-x " : "") << at_arg << "\n";
+                out << "\t$(STRIP) -x " << at_arg << "\n";
 #else
                 out << "\t$(STRIP) " << at_arg << "\n";
 #endif
@@ -2636,7 +2740,7 @@ bool MakefileGenerator::generate_makefile_with_lookup(const Project& project, co
                 split_with_objcopy();
             } else {
                 out << "\t$(DSYMUTIL) " << at_arg << " -o " << (spaced ? "\"$@.dSYM\"" : "$@.dSYM") << "\n";
-                out << "\t$(STRIP) " << (dylib ? "-x " : "") << at_arg << "\n";
+                out << "\t$(STRIP) -x " << at_arg << "\n";
             }
 #else
             split_with_objcopy();
@@ -2778,9 +2882,9 @@ bool MakefileGenerator::generate(Solution& solution, const std::string& output_d
     namespace fs = std::filesystem;
 
     // Create output directory if it doesn't exist
-    if (!output_dir.empty() && !fs::exists(output_dir)) {
+    if (!output_dir.empty() && !fsio::exists(output_dir)) {
         try {
-            fs::create_directories(output_dir);
+            fsio::create_directories(output_dir);
         } catch (const std::exception& e) {
             std::cerr << "Error: Failed to create output directory: " << e.what() << "\n";
             return false;
@@ -2789,9 +2893,9 @@ bool MakefileGenerator::generate(Solution& solution, const std::string& output_d
 
     // Create build directory
     fs::path build_dir = fs::path(output_dir) / "build";
-    if (!fs::exists(build_dir)) {
+    if (!fsio::exists(build_dir)) {
         try {
-            fs::create_directories(build_dir);
+            fsio::create_directories(build_dir);
         } catch (const std::exception& e) {
             std::cerr << "Error: Failed to create build directory: " << e.what() << "\n";
             return false;
@@ -2895,7 +2999,7 @@ bool MakefileGenerator::generate_master_makefile(const Solution& solution, const
     fs::path build_dir = fs::path(output_dir) / "build";
     fs::path makefile_path = build_dir / "Makefile";
 
-    std::ofstream out(makefile_path);
+    std::ofstream out(fsio::io(makefile_path));
     if (!out) {
         std::cerr << "Error: Failed to create master Makefile: " << makefile_path << "\n";
         return false;
@@ -3175,7 +3279,11 @@ bool MakefileGenerator::generate_master_makefile(const Solution& solution, const
             // (meaningful for configurations that are not stripped at link time).
             out << "install-strip: install\n";
             for (const auto& t : exe_targets) {
+#ifdef __APPLE__
+                out << "\t$(STRIP) -x \"$(DESTDIR)$(BINDIR)/" << shell_escape_in_quotes(t.name) << "\"\n";
+#else
                 out << "\t$(STRIP) \"$(DESTDIR)$(BINDIR)/" << shell_escape_in_quotes(t.name) << "\"\n";
+#endif
             }
             for (const auto& t : lib_targets) {
 #ifdef __APPLE__

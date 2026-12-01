@@ -626,25 +626,25 @@ std::vector<std::string> BuildscriptParser::expand_wildcards(const std::string& 
 
     try {
         fs::path search_dir = fs::path(base_path) / dir;
-        if (fs::exists(search_dir)) {
+        if (fsio::exists(search_dir)) {
             if (recursive) {
-                for (const auto& entry : fs::recursive_directory_iterator(search_dir)) {
+                for (const auto& entry : fs::recursive_directory_iterator(fsio::io(search_dir))) {
                     if (entry.is_regular_file()) {
                         std::string filename = entry.path().filename().string();
                         if (std::regex_match(filename, re)) {
                             // Make path relative to base_path
-                            std::string rel_path = fs::relative(entry.path(), base_path).string();
+                            std::string rel_path = fsio::relative(fsio::logical(entry.path()), base_path).string();
                             result.push_back(rel_path);
                         }
                     }
                 }
             } else {
-                for (const auto& entry : fs::directory_iterator(search_dir)) {
+                for (const auto& entry : fs::directory_iterator(fsio::io(search_dir))) {
                     if (entry.is_regular_file()) {
                         std::string filename = entry.path().filename().string();
                         if (std::regex_match(filename, re)) {
                             // Make path relative to base_path
-                            std::string rel_path = fs::relative(entry.path(), base_path).string();
+                            std::string rel_path = fsio::relative(fsio::logical(entry.path()), base_path).string();
                             result.push_back(rel_path);
                         }
                     }
@@ -684,7 +684,7 @@ std::string BuildscriptParser::resolve_path(const std::string& path, const std::
 
     // Normalize the path
     try {
-        abs_path = fs::canonical(abs_path);
+        abs_path = fsio::canonical(abs_path);
     } catch (...) {
         // If canonical fails (file doesn't exist yet), use absolute path
         abs_path = fs::absolute(abs_path).lexically_normal();
@@ -731,7 +731,7 @@ void BuildscriptParser::set_variables(const std::map<std::string, std::string>& 
 }
 
 Solution BuildscriptParser::parse(const std::string& filepath) {
-    std::ifstream file(filepath);
+    std::ifstream file(fsio::io(filepath));
     if (!file.is_open()) {
         throw std::runtime_error("Cannot open buildscript: " + filepath);
     }
@@ -981,6 +981,15 @@ Solution BuildscriptParser::parse_string(const std::string& content, const std::
                 cfg.link.strip = defs.link.strip;
             if (cfg.link.debug_symbols.empty() && !defs.link.debug_symbols.empty())
                 cfg.link.debug_symbols = defs.link.debug_symbols;
+            // Architecture blocks of the project body also reach cells declared after them (e.g. by a
+            // [config:*|Android] section); never Visual Studio cells, which take if(x64)-style routing.
+            if (cfg.arch_settings.empty() && !defs.arch_settings.empty() &&
+                !is_windows_platform(parse_config_key(config_key).second))
+                cfg.arch_settings = defs.arch_settings;
+            // Likewise the project's `simd` (Visual Studio cells keep "cells that exist when the line is read").
+            if (cl.enhanced_instruction_set.empty() && !d.enhanced_instruction_set.empty() &&
+                !is_windows_platform(parse_config_key(config_key).second))
+                cl.enhanced_instruction_set = d.enhanced_instruction_set;
         }
     }
 
@@ -1183,6 +1192,12 @@ Solution BuildscriptParser::parse_string(const std::string& content, const std::
 
     // Phase 4: Apply per-project platform filters (the project-level `platforms` key). Done last
     // because earlier phases create a configuration for every cell of the solution matrix.
+    for (const auto& project : solution.projects) {
+        for (const auto& [key, cfg] : project.configurations) {
+            (void)cfg;
+            if (is_android_platform(parse_config_key(key).second)) solution.android_configurations_declared = true;
+        }
+    }
     for (auto& project : solution.projects) {
         // An APK only exists for Android.
         if (project.platform_filter.empty() && !project.configurations.empty() &&
@@ -1247,17 +1262,28 @@ void BuildscriptParser::parse_line(const std::string& line, ParseState& state) {
         if (start_paren != std::string::npos && end_paren != std::string::npos) {
             std::string condition = trimmed.substr(start_paren + 1, end_paren - start_paren - 1);
             auto result = evaluate_condition(condition);
+            // An architecture block of a Windows target selects that platform's cells; it is skipped
+            // when the solution has no such platform, so it never adds a platform to the projects.
+            if (result.architecture && !result.platform_filter.empty() && state.solution) {
+                const auto& platforms = state.solution->platforms;
+                const bool listed = std::any_of(platforms.begin(), platforms.end(), [&](const std::string& p) {
+                    return to_lower(normalize_platform(p)) == to_lower(result.platform_filter);
+                });
+                if (!listed) result.should_execute = false;
+            }
             bool cond_met = result.should_execute;
             bool parent_exec = state.is_executing();
 
             if (brace_pos != std::string::npos && brace_pos > end_paren) {
                 // Brace on same line: if(condition) {
-                state.conditional_stack.push_back({parent_exec && cond_met, cond_met, 0, result.platform_filter});
+                state.conditional_stack.push_back({parent_exec && cond_met, cond_met, 0, result.platform_filter,
+                                                   result.arch_scope});
             } else {
                 // No brace on this line: if(condition) - wait for { on next line
                 state.pending_if_condition = true;
                 state.pending_if_result = cond_met;
                 state.pending_if_platform_filter = result.platform_filter;
+                state.pending_if_arch_scope = result.arch_scope;
             }
             return;
         }
@@ -1266,9 +1292,11 @@ void BuildscriptParser::parse_line(const std::string& line, ParseState& state) {
     // Handle opening brace for pending if condition (brace on next line)
     if (trimmed == "{" && state.pending_if_condition) {
         bool parent_exec = state.is_executing();
-        state.conditional_stack.push_back({parent_exec && state.pending_if_result, state.pending_if_result, 0, state.pending_if_platform_filter});
+        state.conditional_stack.push_back({parent_exec && state.pending_if_result, state.pending_if_result, 0,
+                                           state.pending_if_platform_filter, state.pending_if_arch_scope});
         state.pending_if_condition = false;
         state.pending_if_platform_filter.clear();
+        state.pending_if_arch_scope.clear();
         return;
     }
 
@@ -1974,6 +2002,8 @@ void BuildscriptParser::parse_key_value(const std::string& key, const std::strin
     } else if (key == "include") {
         // Included in the current context, also inside [config:...] and [file:...] sections
         process_include(resolved_value, state);
+    } else if (const std::string arch = state.get_arch_scope(); !arch.empty()) {
+        apply_arch_scoped_setting(key, resolved_value, arch, state);
     } else if (state.in_file_properties && !state.file_properties_files.empty()) {
         // If we're in a file_properties() block, apply to all files in the group
         for (const auto& file_path : state.file_properties_files) {
@@ -2023,7 +2053,7 @@ void BuildscriptParser::process_include(const std::string& include_path, ParseSt
     std::string canonical_path;
 
     try {
-        canonical_path = fs::canonical(full_path).string();
+        canonical_path = fsio::canonical(full_path).string();
     } catch (const std::exception&) {
         // If canonical fails, try with absolute path
         canonical_path = fs::absolute(full_path).string();
@@ -2036,13 +2066,13 @@ void BuildscriptParser::process_include(const std::string& include_path, ParseSt
     }
 
     // Check if file exists
-    if (!fs::exists(canonical_path)) {
+    if (!fsio::exists(canonical_path)) {
         std::cerr << "Warning: Include file not found: " << include_path << "\n";
         return;
     }
 
     // Read and parse the included file
-    std::ifstream file(canonical_path);
+    std::ifstream file(fsio::io(canonical_path));
     if (!file.is_open()) {
         std::cerr << "Warning: Cannot open include file: " << include_path << "\n";
         return;
@@ -2829,6 +2859,10 @@ bool BuildscriptParser::parse_project_compiler_setting(const std::string& key, c
                 proj.public_libs.push_back(lib);
             }
         }
+    } else if (key == "public_ldflags" || key == "public_linker_flags" || key == "public_link_options") {
+        // Linker options that propagate to the linked images that depend on this project. One value is
+        // one option string, as for ldflags.
+        proj.public_ldflags.push_back(value);
     } else if (key == "public_libdirs" || key == "public_lib_dirs" || key == "public_library_directories") {
         // Public library directories that propagate to dependent projects via target_link_libraries
         auto dirs = split(value, ',');
@@ -3026,6 +3060,8 @@ bool BuildscriptParser::parse_project_compiler_setting(const std::string& key, c
         for (const auto& config_key : state.solution->get_config_keys()) {
             proj.configurations[config_key].cl_compile.enhanced_instruction_set = value;
         }
+        // Makefile cells declared later (e.g. by [config:*|Android]) take it too, see Phase 1.7.
+        proj.project_level_defaults.cl_compile.enhanced_instruction_set = value;
     } else if (key == "floating_point" || key == "fp_model" || key == "floating_point_model") {
         for (const auto& config_key : state.solution->get_config_keys()) {
             proj.configurations[config_key].cl_compile.floating_point_model = value;
@@ -4068,6 +4104,8 @@ bool BuildscriptParser::parse_config_setting_aux(const std::string& key, const s
                 state.current_project->public_libs_per_config[config_key].push_back(trimmed);
             }
         }
+    } else if (key == "public_ldflags" || key == "public_linker_flags" || key == "public_link_options") {
+        state.current_project->public_ldflags_per_config[config_key].push_back(value);
     } else if (key == "public_libdirs" || key == "public_lib_dirs" || key == "public_library_directories") {
         auto dirs = split(value, ',');
         for (const auto& dir : dirs) {
@@ -4472,6 +4510,60 @@ bool BuildscriptParser::parse_android_apk_setting(const std::string& key, const 
     return true;
 }
 
+// A `key = value` line inside a target-architecture block of a non-Windows target (see
+// evaluate_condition). cflags, ldflags and defines are stored per architecture on the configuration
+// cells (and the project defaults, for cells declared later); the Makefile generator writes them
+// under a make conditional. Other keys have no per-architecture form in the Makefile outputs.
+void BuildscriptParser::apply_arch_scoped_setting(const std::string& key, const std::string& value,
+                                                  const std::string& arch, ParseState& state) {
+    enum class Kind { CFlags, LdFlags, Defines, Other };
+    Kind kind = Kind::Other;
+    if (key == "cflags" || key == "compiler_flags" || key == "additional_options") kind = Kind::CFlags;
+    else if (key == "ldflags" || key == "linker_flags" || key == "link_additional_options") kind = Kind::LdFlags;
+    else if (key == "defines" || key == "preprocessor" || key == "preprocessor_definitions") kind = Kind::Defines;
+
+    const bool file_context = state.current_file != nullptr || state.in_set_file_properties ||
+                              (state.in_file_properties && !state.file_properties_files.empty());
+    if (kind == Kind::Other || file_context || state.current_project == nullptr) {
+        std::cerr << "Warning: '" << key << "' inside an architecture block (" << arch
+                  << ") is not supported for this target; only project or configuration cflags, ldflags and defines are."
+                  << " Ignored at line " << state.line_number << "\n";
+        return;
+    }
+
+    auto add = [&](Configuration& cfg) {
+        auto& entry = cfg.arch_settings[arch];
+        auto append = [](std::string& target, const std::string& text) {
+            if (text.empty()) return;
+            if (!target.empty()) target += " ";
+            target += text;
+        };
+        if (kind == Kind::CFlags) append(entry.cflags, value);
+        else if (kind == Kind::LdFlags) append(entry.ldflags, value);
+        else {
+            for (const auto& def : split(value, ',')) {
+                const std::string d = trim(def);
+                if (!d.empty()) entry.defines.push_back(d);
+            }
+        }
+    };
+
+    Project& proj = *state.current_project;
+    if (!state.current_config.empty()) {
+        if (state.current_config_targets.empty()) {
+            add(proj.configurations[state.current_config]);
+        } else {
+            for (const auto& target : state.current_config_targets) add(proj.configurations[target]);
+        }
+        return;
+    }
+    for (const auto& config_key : state.solution->get_config_keys()) {
+        if (is_windows_platform(parse_config_key(config_key).second)) continue;
+        add(proj.configurations[config_key]);
+    }
+    add(proj.project_level_defaults);
+}
+
 BuildscriptParser::ConditionResult BuildscriptParser::evaluate_condition(const std::string& condition) {
     // Convert to lowercase for case-insensitive matching
     std::string cond = to_lower(trim(condition));
@@ -4528,6 +4620,17 @@ BuildscriptParser::ConditionResult BuildscriptParser::evaluate_condition(const s
     if (cond == "android") return {true, "Android"};
     if (cond == "ios") return {is_ios, ""};
 
+    // Target-architecture conditions: x86_64 (amd64), x86 (i386..i686), arm64 (aarch64), arm (armv7).
+    // A Windows target routes the block to the matching Visual Studio platform cells (x64, Win32,
+    // ARM64, ARM), like if(x64). Other targets execute the block and scope its cflags, ldflags and
+    // defines to that architecture: the Makefile generator writes them under a make conditional on
+    // the compiler's target (desktop) or ANDROID_ABI (Android), so one generation serves every
+    // architecture. Negated architecture conditions are not supported.
+    if (const std::string arch = canonical_target_arch(cond); !arch.empty()) {
+        if (is_windows) return {true, visual_studio_platform_for_arch(arch), "", true};
+        return {true, "", arch, true};
+    }
+
     // Check for negation
     if (cond.size() > 1 && cond[0] == '!') {
          std::string sub = cond.substr(1);
@@ -4543,6 +4646,11 @@ BuildscriptParser::ConditionResult BuildscriptParser::evaluate_condition(const s
          if (sub == "android") return {!is_android, ""};
          if (sub == "win32") return {is_windows, "x64"};
          if (sub == "x64") return {is_windows, "Win32"};
+         if (!canonical_target_arch(sub).empty()) {
+             std::cerr << "Warning: negated architecture condition '" << condition
+                       << "' is not supported; use the positive architecture blocks instead\n";
+             return {false, ""};
+         }
     }
 
     std::cerr << "Warning: Unknown condition '" << condition << "'\n";
@@ -4684,6 +4792,24 @@ void BuildscriptParser::propagate_target_link_libraries(Solution& solution) {
                                 == proj_libs.end()) {
                                 proj_libs.push_back(lib);
                             }
+                        }
+                    }
+
+                    // Propagate public_ldflags. A static library is not linked, so it takes none; the images
+                    // that link it receive them through the same PUBLIC / INTERFACE edges.
+                    auto& proj_link = proj.configurations[config_key];
+                    if (proj_link.config_type != "StaticLibrary") {
+                        auto& options = proj_link.link.additional_options;
+                        const auto append_option = [&options](const std::string& option) {
+                            // Whole-token match: "/X:a" is present in "/Y /X:a", not in "/X:ab".
+                            if ((" " + options + " ").find(" " + option + " ") != std::string::npos) return;
+                            if (!options.empty()) options += " ";
+                            options += option;
+                        };
+                        for (const auto& option : dep->public_ldflags) append_option(option);
+                        auto flags_it = dep->public_ldflags_per_config.find(config_key);
+                        if (flags_it != dep->public_ldflags_per_config.end()) {
+                            for (const auto& option : flags_it->second) append_option(option);
                         }
                     }
 
@@ -5022,7 +5148,7 @@ PackageFindResult BuildscriptParser::find_vulkan() {
             result.error_message = "Android NDK not found. Set ANDROID_NDK_HOME or ANDROID_HOME.";
             return result;
         }
-        if (!fs::exists(android_sdk::ndk_sysroot(*ndk) / "usr" / "include" / "vulkan" / "vulkan.h")) {
+        if (!fsio::exists(android_sdk::ndk_sysroot(*ndk) / "usr" / "include" / "vulkan" / "vulkan.h")) {
             result.error_message = "vulkan/vulkan.h not found in the NDK sysroot (" + ndk->string() + ")";
             return result;
         }
@@ -5039,7 +5165,7 @@ PackageFindResult BuildscriptParser::find_vulkan() {
         fs::path include_path = sdk_path / "Include";
         fs::path lib_path = sdk_path / "Lib";
 
-        if (fs::exists(include_path) && fs::exists(lib_path)) {
+        if (fsio::exists(include_path) && fsio::exists(lib_path)) {
             result.found = true;
             result.include_dirs = include_path.string();
             result.library_dirs = lib_path.string();
@@ -5058,14 +5184,14 @@ PackageFindResult BuildscriptParser::find_vulkan() {
     if (result.found && result.include_dirs.empty()) {
         // pkg-config found Vulkan but no -I flags (system include path)
         // Set default include path for vulkan/vulkan.h
-        if (fs::exists("/usr/include/vulkan/vulkan.h")) {
+        if (fsio::exists("/usr/include/vulkan/vulkan.h")) {
             result.include_dirs = "/usr/include";
         }
     }
 
     if (!result.found) {
         // Fallback: Check standard paths
-        if (fs::exists("/usr/include/vulkan/vulkan.h")) {
+        if (fsio::exists("/usr/include/vulkan/vulkan.h")) {
             result.found = true;
             result.include_dirs = "/usr/include";
             result.libraries = "vulkan";
@@ -5091,7 +5217,7 @@ PackageFindResult BuildscriptParser::find_opengl() {
             result.error_message = "Android NDK not found. Set ANDROID_NDK_HOME or ANDROID_HOME.";
             return result;
         }
-        if (!fs::exists(android_sdk::ndk_sysroot(*ndk) / "usr" / "include" / "GLES3" / "gl3.h")) {
+        if (!fsio::exists(android_sdk::ndk_sysroot(*ndk) / "usr" / "include" / "GLES3" / "gl3.h")) {
             result.error_message = "GLES3/gl3.h not found in the NDK sysroot (" + ndk->string() + ")";
             return result;
         }
@@ -5112,7 +5238,7 @@ PackageFindResult BuildscriptParser::find_opengl() {
 
     if (!result.found) {
         // Fallback: Check standard paths
-        if (fs::exists("/usr/include/GL/gl.h")) {
+        if (fsio::exists("/usr/include/GL/gl.h")) {
             result.found = true;
             result.include_dirs = "/usr/include";
             result.libraries = "GL";
@@ -5144,12 +5270,12 @@ PackageFindResult BuildscriptParser::find_sdl2() {
         fs::path lib_path = sdk_path / "lib" / "x64";
 
         // Try alternate paths
-        if (!fs::exists(lib_path)) {
+        if (!fsio::exists(lib_path)) {
             lib_path = sdk_path / "lib";
         }
 
-        if (fs::exists(include_path / "SDL.h") ||
-            fs::exists(include_path / "SDL2" / "SDL.h")) {
+        if (fsio::exists(include_path / "SDL.h") ||
+            fsio::exists(include_path / "SDL2" / "SDL.h")) {
             result.found = true;
             result.include_dirs = include_path.string();
             result.library_dirs = lib_path.string();
@@ -5168,12 +5294,12 @@ PackageFindResult BuildscriptParser::find_sdl2() {
 
         for (const auto& path : search_paths) {
             fs::path sdk_path(path);
-            if (fs::exists(sdk_path / "include" / "SDL.h") ||
-                fs::exists(sdk_path / "include" / "SDL2" / "SDL.h")) {
+            if (fsio::exists(sdk_path / "include" / "SDL.h") ||
+                fsio::exists(sdk_path / "include" / "SDL2" / "SDL.h")) {
                 result.found = true;
                 result.include_dirs = (sdk_path / "include").string();
                 fs::path lib_path = sdk_path / "lib" / "x64";
-                if (!fs::exists(lib_path)) {
+                if (!fsio::exists(lib_path)) {
                     lib_path = sdk_path / "lib";
                 }
                 result.library_dirs = lib_path.string();
@@ -5193,7 +5319,7 @@ PackageFindResult BuildscriptParser::find_sdl2() {
 
     if (!result.found) {
         // Fallback
-        if (fs::exists("/usr/include/SDL2/SDL.h")) {
+        if (fsio::exists("/usr/include/SDL2/SDL.h")) {
             result.found = true;
             result.include_dirs = "/usr/include/SDL2";
             result.libraries = "SDL2";
@@ -5224,11 +5350,11 @@ PackageFindResult BuildscriptParser::find_sdl3() {
         fs::path include_path = sdk_path / "include";
         fs::path lib_path = sdk_path / "lib" / "x64";
 
-        if (!fs::exists(lib_path)) {
+        if (!fsio::exists(lib_path)) {
             lib_path = sdk_path / "lib";
         }
 
-        if (fs::exists(include_path / "SDL3" / "SDL.h")) {
+        if (fsio::exists(include_path / "SDL3" / "SDL.h")) {
             result.found = true;
             result.include_dirs = include_path.string();
             result.library_dirs = lib_path.string();
@@ -5247,11 +5373,11 @@ PackageFindResult BuildscriptParser::find_sdl3() {
 
         for (const auto& path : search_paths) {
             fs::path sdk_path(path);
-            if (fs::exists(sdk_path / "include" / "SDL3" / "SDL.h")) {
+            if (fsio::exists(sdk_path / "include" / "SDL3" / "SDL.h")) {
                 result.found = true;
                 result.include_dirs = (sdk_path / "include").string();
                 fs::path lib_path = sdk_path / "lib" / "x64";
-                if (!fs::exists(lib_path)) {
+                if (!fsio::exists(lib_path)) {
                     lib_path = sdk_path / "lib";
                 }
                 result.library_dirs = lib_path.string();
@@ -5271,7 +5397,7 @@ PackageFindResult BuildscriptParser::find_sdl3() {
 
     if (!result.found) {
         // Fallback
-        if (fs::exists("/usr/include/SDL3/SDL.h")) {
+        if (fsio::exists("/usr/include/SDL3/SDL.h")) {
             result.found = true;
             result.include_dirs = "/usr/include/SDL3";
             result.libraries = "SDL3";
@@ -5331,7 +5457,7 @@ PackageFindResult BuildscriptParser::find_directx9() {
 
     if (dxsdk_dir) {
         sdk_path = fs::path(dxsdk_dir);
-        if (fs::exists(sdk_path / "Include" / "d3d9.h")) {
+        if (fsio::exists(sdk_path / "Include" / "d3d9.h")) {
             found_sdk = true;
         }
     }
@@ -5347,7 +5473,7 @@ PackageFindResult BuildscriptParser::find_directx9() {
 
         for (const auto& path : search_paths) {
             fs::path candidate(path);
-            if (fs::exists(candidate / "Include" / "d3d9.h")) {
+            if (fsio::exists(candidate / "Include" / "d3d9.h")) {
                 sdk_path = candidate;
                 found_sdk = true;
                 break;
@@ -5360,14 +5486,14 @@ PackageFindResult BuildscriptParser::find_directx9() {
         fs::path lib_path_x86 = sdk_path / "Lib" / "x86";
         fs::path lib_path_x64 = sdk_path / "Lib" / "x64";
 
-        if (fs::exists(include_path) && (fs::exists(lib_path_x86) || fs::exists(lib_path_x64))) {
+        if (fsio::exists(include_path) && (fsio::exists(lib_path_x86) || fsio::exists(lib_path_x64))) {
             result.found = true;
             result.include_dirs = include_path.string();
             // Default to x86 for legacy/Source Engine compatibility
-            if (fs::exists(lib_path_x86)) {
+            if (fsio::exists(lib_path_x86)) {
                 result.library_dirs = lib_path_x86.string();
             }
-            if (fs::exists(lib_path_x64)) {
+            if (fsio::exists(lib_path_x64)) {
                 result.library_dirs_x64 = lib_path_x64.string();
             }
             result.libraries = "d3d9.lib;d3dx9.lib;dinput8.lib;dxguid.lib";
@@ -5399,7 +5525,7 @@ PackageFindResult BuildscriptParser::find_directx10() {
 
     if (dxsdk_dir) {
         sdk_path = fs::path(dxsdk_dir);
-        if (fs::exists(sdk_path / "Include" / "d3d10.h")) {
+        if (fsio::exists(sdk_path / "Include" / "d3d10.h")) {
             found_sdk = true;
         }
     }
@@ -5415,7 +5541,7 @@ PackageFindResult BuildscriptParser::find_directx10() {
 
         for (const auto& path : search_paths) {
             fs::path candidate(path);
-            if (fs::exists(candidate / "Include" / "d3d10.h")) {
+            if (fsio::exists(candidate / "Include" / "d3d10.h")) {
                 sdk_path = candidate;
                 found_sdk = true;
                 break;
@@ -5428,14 +5554,14 @@ PackageFindResult BuildscriptParser::find_directx10() {
         fs::path lib_path_x86 = sdk_path / "Lib" / "x86";
         fs::path lib_path_x64 = sdk_path / "Lib" / "x64";
 
-        if (fs::exists(include_path) && (fs::exists(lib_path_x86) || fs::exists(lib_path_x64))) {
+        if (fsio::exists(include_path) && (fsio::exists(lib_path_x86) || fsio::exists(lib_path_x64))) {
             result.found = true;
             result.include_dirs = include_path.string();
             // Default to x86 for legacy/Source Engine compatibility
-            if (fs::exists(lib_path_x86)) {
+            if (fsio::exists(lib_path_x86)) {
                 result.library_dirs = lib_path_x86.string();
             }
-            if (fs::exists(lib_path_x64)) {
+            if (fsio::exists(lib_path_x64)) {
                 result.library_dirs_x64 = lib_path_x64.string();
             }
             result.libraries = "d3d10.lib;d3dx10.lib;dxgi.lib";

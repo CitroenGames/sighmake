@@ -134,7 +134,7 @@ static bool contains_path_separator(const std::string& value) {
 
 static std::optional<fs::path> existing_path(const fs::path& path) {
     std::error_code ec;
-    if (fs::exists(path, ec)) {
+    if (fsio::exists(path, ec)) {
         return path;
     }
     return std::nullopt;
@@ -195,13 +195,13 @@ std::string msbuild_target_switch(const BuildOptions& options) {
 std::string BuildRunner::find_msbuild(const std::string& vs_installation_path) {
     // Standard MSBuild location for VS 2017+
     fs::path msbuild = fs::path(vs_installation_path) / "MSBuild" / "Current" / "Bin" / "MSBuild.exe";
-    if (fs::exists(msbuild)) {
+    if (fsio::exists(msbuild)) {
         return msbuild.string();
     }
 
     // Try amd64 variant
     fs::path msbuild_amd64 = fs::path(vs_installation_path) / "MSBuild" / "Current" / "Bin" / "amd64" / "MSBuild.exe";
-    if (fs::exists(msbuild_amd64)) {
+    if (fsio::exists(msbuild_amd64)) {
         return msbuild_amd64.string();
     }
 
@@ -251,7 +251,7 @@ int BuildRunner::run_msbuild(const BuildCache& cache, const BuildOptions& option
         build_path = *project_path;
     } else {
         build_path = fs::path(cache_dir) / cache.solution_file;
-        if (!fs::exists(build_path)) {
+        if (!fsio::exists(build_path)) {
             std::cerr << "Error: Solution file not found: " << build_path << "\n";
             std::cerr << "  Run sighmake to regenerate project files.\n";
             return 1;
@@ -346,26 +346,71 @@ static std::string find_on_path(const std::string& name) {
         for (const auto& suffix : suffixes) {
             std::error_code ec;
             fs::path candidate = fs::path(dir) / (name + suffix);
-            if (fs::is_regular_file(candidate, ec)) return candidate.string();
+            if (fsio::is_regular_file(candidate, ec)) return candidate.string();
         }
     }
     return "";
 }
 
-// Choose the make program. SIGHMAKE_MAKE wins. Otherwise `make` from PATH; Android builds on a host
-// without one (typically Windows) fall back to the GNU make that ships with the NDK.
+std::optional<int> gnu_make_major_version(const std::string& version_output) {
+    static const std::regex re(R"(GNU Make (\d+)\.)");
+    std::smatch match;
+    if (!std::regex_search(version_output, match, re)) return std::nullopt;
+    try {
+        return std::stoi(match[1].str());
+    } catch (...) {
+        return std::nullopt;
+    }
+}
+
+// Output of `"<make>" --version` (stdout and stderr). Empty when it cannot be run.
+static std::string make_version_output(const std::string& make) {
+    const std::string cmd = "\"" + make + "\" --version 2>&1";
+#ifdef _WIN32
+    FILE* pipe = _popen(("\"" + cmd + "\"").c_str(), "r");
+#else
+    FILE* pipe = popen(cmd.c_str(), "r");
+#endif
+    if (!pipe) return "";
+    std::string output;
+    char buffer[256];
+    while (fgets(buffer, sizeof(buffer), pipe)) output += buffer;
+#ifdef _WIN32
+    _pclose(pipe);
+#else
+    pclose(pipe);
+#endif
+    return output;
+}
+
 std::string resolve_make_program(bool android, std::string* note) {
     if (const char* override_make = std::getenv("SIGHMAKE_MAKE")) {
         if (*override_make) return override_make;
     }
-    if (!find_on_path("make").empty()) return "make";
-    if (android) {
-        if (auto ndk = android_sdk::find_ndk()) {
-            if (auto ndk_make = android_sdk::find_ndk_make(*ndk)) {
-                if (note) *note = "make not found on PATH; using the NDK's make: " + ndk_make->string();
-                return ndk_make->string();
-            }
+    const std::string path_make = find_on_path("make");
+    if (!android) return "make";
+
+    // The Android makefiles write archive response files with $(file ...), a GNU Make 4.0 function. An older
+    // make (macOS's /usr/bin/make is 3.81) expands it to nothing and every static library fails, so prefer the
+    // GNU make that ships with the NDK over such a make, and over no make at all (typically Windows).
+    std::string reason;
+    if (path_make.empty()) {
+        reason = "make not found on PATH";
+    } else {
+        const auto major = gnu_make_major_version(make_version_output(path_make));
+        if (major && *major >= 4) return "make";
+        reason = major ? "make on PATH (" + path_make + ") is GNU Make " + std::to_string(*major) +
+                             ".x; Android builds need GNU Make 4+"
+                       : "make on PATH (" + path_make + ") is not GNU Make 4+";
+    }
+    if (auto ndk = android_sdk::find_ndk()) {
+        if (auto ndk_make = android_sdk::find_ndk_make(*ndk)) {
+            if (note) *note = reason + "; using the NDK's make: " + ndk_make->string();
+            return ndk_make->string();
         }
+    }
+    if (!path_make.empty() && note) {
+        *note = "Warning: " + reason + " and no NDK make was found; the build may fail (set SIGHMAKE_MAKE).";
     }
     return "make";
 }
@@ -383,7 +428,7 @@ static void ensure_posix_shell_on_path() {
     }
     for (const auto& dir : candidates) {
         std::error_code ec;
-        if (fs::is_regular_file(dir / "sh.exe", ec)) {
+        if (fsio::is_regular_file(dir / "sh.exe", ec)) {
             const char* current = std::getenv("PATH");
             const std::string updated = dir.string() + ";" + (current ? current : "");
             _putenv_s("PATH", updated.c_str());
@@ -416,7 +461,7 @@ int BuildRunner::run_make(const BuildCache& cache, const BuildOptions& options,
     // Verify build directory exists
     fs::path build_dir = fs::path(cache_dir) / cache.build_dir;
     fs::path makefile_path = build_dir / "Makefile";
-    if (!fs::exists(makefile_path)) {
+    if (!fsio::exists(makefile_path)) {
         std::cerr << "Error: Makefile not found at " << makefile_path << "\n";
         std::cerr << "  Run sighmake to regenerate project files.\n";
         return 1;
@@ -574,10 +619,10 @@ int BuildRunner::run_cmake(const BuildCache& cache, const BuildOptions& options,
     fs::path build_dir = fs::path(cache_dir) / cache.build_dir;
     // The directory may exist without being a CMake build tree (makefile or vcxproj output of an
     // earlier generation into the same root): configure whenever CMakeCache.txt is missing.
-    if (!fs::exists(build_dir / "CMakeCache.txt")) {
+    if (!fsio::exists(build_dir / "CMakeCache.txt")) {
         // Create build directory and run cmake configure first
         try {
-            fs::create_directories(build_dir);
+            fsio::create_directories(build_dir);
         } catch (const std::exception& e) {
             std::cerr << "Error: Failed to create build directory: " << e.what() << "\n";
             return 1;
@@ -659,8 +704,8 @@ std::string missing_cache_message(const std::string& directory, const std::files
     message += "  The cache is written to the directory sighmake was run from (the output root), not to the\n"
                "  'build' subdirectory that holds the generated project files.\n";
     std::error_code cwd_ec;
-    if (fs::exists(cwd / BuildCache::CACHE_FILENAME, cwd_ec) &&
-        fs::weakly_canonical(searched, ec) != fs::weakly_canonical(cwd, cwd_ec)) {
+    if (fsio::exists(cwd / BuildCache::CACHE_FILENAME, cwd_ec) &&
+        fsio::weakly_canonical(searched, ec) != fsio::weakly_canonical(cwd, cwd_ec)) {
         message += "  Found a cache in the current directory: try 'sighmake --build .'\n";
     }
     return message;
@@ -668,12 +713,12 @@ std::string missing_cache_message(const std::string& directory, const std::files
 
 int BuildRunner::run(const BuildOptions& options) {
     // Verify directory exists
-    if (!fs::exists(options.directory)) {
+    if (!fsio::exists(options.directory)) {
         std::cerr << "Error: Directory not found: " << options.directory << "\n";
         return 1;
     }
 
-    if (!fs::is_directory(options.directory)) {
+    if (!fsio::is_directory(options.directory)) {
         std::cerr << "Error: Not a directory: " << options.directory << "\n";
         return 1;
     }
@@ -685,7 +730,7 @@ int BuildRunner::run(const BuildOptions& options) {
         return 1;
     }
 
-    std::string cache_dir = fs::canonical(options.directory).string();
+    std::string cache_dir = fsio::canonical(options.directory).string();
 
     if (cache->generator == "vcxproj") {
         return run_msbuild(*cache, options, cache_dir);
