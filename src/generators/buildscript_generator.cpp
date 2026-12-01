@@ -7,9 +7,9 @@ namespace vcxproj {
 bool BuildscriptGenerator::generate(Solution& solution, const std::string& output_dir) {
     std::string base_dir = output_dir.empty() ? "." : output_dir;
 
-    if (!std::filesystem::exists(base_dir)) {
+    if (!fsio::exists(base_dir)) {
         try {
-            std::filesystem::create_directories(base_dir);
+            fsio::create_directories(base_dir);
         } catch (const std::exception& e) {
             std::cerr << "Error: Failed to create output directory: " << e.what() << "\n";
             return false;

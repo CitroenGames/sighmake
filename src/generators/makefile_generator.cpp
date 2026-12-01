@@ -387,7 +387,7 @@ static bool write_target_receipt_support(
 
     const fs::path py_script_path = directory / "write-sighmake-target-receipt.py";
     {
-        std::ofstream script(py_script_path, std::ios::binary | std::ios::trunc);
+        std::ofstream script(fsio::io(py_script_path), std::ios::binary | std::ios::trunc);
         if (!script) return false;
         record_generated_output(py_script_path);
         script << R"PY(import argparse
@@ -519,7 +519,7 @@ if __name__ == "__main__":
 
     const fs::path ps_script_path = directory / "Write-SighmakeTargetReceipt.ps1";
     {
-        std::ofstream script(ps_script_path, std::ios::binary | std::ios::trunc);
+        std::ofstream script(fsio::io(ps_script_path), std::ios::binary | std::ios::trunc);
         if (!script) return false;
         record_generated_output(ps_script_path);
         script << R"PS([CmdletBinding()]
@@ -613,7 +613,7 @@ try {
             std::tie(right.stage_path, right.name, right.source);
     });
     const fs::path metadata_path = directory / (project.name + ".runtime-dependencies.txt");
-    std::ofstream metadata(metadata_path, std::ios::binary | std::ios::trunc);
+    std::ofstream metadata(fsio::io(metadata_path), std::ios::binary | std::ios::trunc);
     if (!metadata) return false;
     record_generated_output(metadata_path);
     for (const RuntimeDependency& dependency : dependencies) {
@@ -672,8 +672,8 @@ std::string MakefileGenerator::compute_relative_path(const std::string& path, co
             makefile_dir.string().find("$(") == std::string::npos) {
             std::error_code target_ec;
             std::error_code base_ec;
-            fs::path canonical_target = fs::weakly_canonical(abs_target, target_ec);
-            fs::path canonical_base = fs::weakly_canonical(abs_base, base_ec);
+            fs::path canonical_target = fsio::weakly_canonical(abs_target, target_ec);
+            fs::path canonical_base = fsio::weakly_canonical(abs_base, base_ec);
             if (!target_ec && !base_ec &&
                 !canonical_target.empty() && !canonical_base.empty()) {
                 abs_target = std::move(canonical_target);
@@ -800,7 +800,7 @@ static std::string resolve_pch_header(const std::string& header, const Project& 
     }
     for (const auto& candidate : candidates) {
         std::error_code ec;
-        if (fs::is_regular_file(candidate, ec)) return candidate.lexically_normal().generic_string();
+        if (fsio::is_regular_file(candidate, ec)) return candidate.lexically_normal().generic_string();
     }
     return header;
 }
@@ -1134,7 +1134,7 @@ bool MakefileGenerator::generate_external_cmake_makefile(const Project& project,
     const std::string cmake_source = ext.source_subdir.empty() ? "$(EXT_SOURCE)"
                                                                : "$(EXT_SOURCE)/" + ext.source_subdir;
 
-    std::ofstream out(output_path);
+    std::ofstream out(fsio::io(output_path));
     if (!out) {
         std::cerr << "Error: Failed to create Makefile: " << output_path << "\n";
         return false;
@@ -1455,7 +1455,7 @@ bool MakefileGenerator::generate_android_apk_makefile(const Project& project, co
     if (!apk.manifest.empty()) {
         // A custom manifest may use ${NAME} / ${NAME:-default}; those are expanded here (from -D and
         // find_package variables) into a copy next to the makefiles. A manifest without them is used in place.
-        std::ifstream source(apk.manifest, std::ios::binary);
+        std::ifstream source(fsio::io(apk.manifest), std::ios::binary);
         if (!source) {
             std::cerr << "Error: Cannot read android_manifest " << apk.manifest << "\n";
             return false;
@@ -1465,7 +1465,7 @@ bool MakefileGenerator::generate_android_apk_makefile(const Project& project, co
             manifest_path = compute_relative_path(apk.manifest, makefile_dir);
         } else {
             const std::string manifest_name = project.name + "." + config_name + ".AndroidManifest.xml";
-            std::ofstream manifest(makefile_dir / manifest_name, std::ios::binary);
+            std::ofstream manifest(fsio::io(makefile_dir / manifest_name), std::ios::binary);
             if (!manifest) {
                 std::cerr << "Error: Failed to write " << (makefile_dir / manifest_name).string() << "\n";
                 return false;
@@ -1477,7 +1477,7 @@ bool MakefileGenerator::generate_android_apk_makefile(const Project& project, co
         }
     } else {
         const std::string manifest_name = project.name + "." + config_name + ".AndroidManifest.xml";
-        std::ofstream manifest(makefile_dir / manifest_name);
+        std::ofstream manifest(fsio::io(makefile_dir / manifest_name));
         if (!manifest) {
             std::cerr << "Error: Failed to write " << (makefile_dir / manifest_name).string() << "\n";
             return false;
@@ -1500,7 +1500,7 @@ bool MakefileGenerator::generate_android_apk_makefile(const Project& project, co
         }
     }
 
-    std::ofstream out(output_path);
+    std::ofstream out(fsio::io(output_path));
     if (!out) {
         std::cerr << "Error: Failed to create Makefile: " << output_path << "\n";
         return false;
@@ -1795,7 +1795,7 @@ bool MakefileGenerator::generate_makefile_with_lookup(const Project& project, co
                 dotnet_platform = platform;
             }
         }
-        std::ofstream csharp_out(output_path);
+        std::ofstream csharp_out(fsio::io(output_path));
         if (!csharp_out) {
             std::cerr << "Error: Failed to create Makefile: " << output_path << "\n";
             return false;
@@ -1895,7 +1895,7 @@ bool MakefileGenerator::generate_makefile_with_lookup(const Project& project, co
     std::string target = out_dir + target_name + target_ext;
 
     // Open output file
-    std::ofstream out(output_path);
+    std::ofstream out(fsio::io(output_path));
     if (!out) {
         std::cerr << "Error: Failed to create Makefile: " << output_path << "\n";
         return false;
@@ -2497,12 +2497,12 @@ bool MakefileGenerator::generate_makefile_with_lookup(const Project& project, co
             std::error_code ec;
             std::string existing;
             {
-                std::ifstream in(stamp_path, std::ios::binary);
+                std::ifstream in(fsio::io(stamp_path), std::ios::binary);
                 if (in) existing.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
             }
             if (existing != content) {
-                fs::create_directories(stamp_dir, ec);
-                std::ofstream sf(stamp_path, std::ios::binary | std::ios::trunc);
+                fsio::create_directories(stamp_dir, ec);
+                std::ofstream sf(fsio::io(stamp_path), std::ios::binary | std::ios::trunc);
                 sf << content;
                 if (!sf) continue;
             }
@@ -2880,9 +2880,9 @@ bool MakefileGenerator::generate(Solution& solution, const std::string& output_d
     namespace fs = std::filesystem;
 
     // Create output directory if it doesn't exist
-    if (!output_dir.empty() && !fs::exists(output_dir)) {
+    if (!output_dir.empty() && !fsio::exists(output_dir)) {
         try {
-            fs::create_directories(output_dir);
+            fsio::create_directories(output_dir);
         } catch (const std::exception& e) {
             std::cerr << "Error: Failed to create output directory: " << e.what() << "\n";
             return false;
@@ -2891,9 +2891,9 @@ bool MakefileGenerator::generate(Solution& solution, const std::string& output_d
 
     // Create build directory
     fs::path build_dir = fs::path(output_dir) / "build";
-    if (!fs::exists(build_dir)) {
+    if (!fsio::exists(build_dir)) {
         try {
-            fs::create_directories(build_dir);
+            fsio::create_directories(build_dir);
         } catch (const std::exception& e) {
             std::cerr << "Error: Failed to create build directory: " << e.what() << "\n";
             return false;
@@ -2997,7 +2997,7 @@ bool MakefileGenerator::generate_master_makefile(const Solution& solution, const
     fs::path build_dir = fs::path(output_dir) / "build";
     fs::path makefile_path = build_dir / "Makefile";
 
-    std::ofstream out(makefile_path);
+    std::ofstream out(fsio::io(makefile_path));
     if (!out) {
         std::cerr << "Error: Failed to create master Makefile: " << makefile_path << "\n";
         return false;

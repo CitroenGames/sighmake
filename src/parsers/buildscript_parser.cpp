@@ -626,25 +626,25 @@ std::vector<std::string> BuildscriptParser::expand_wildcards(const std::string& 
 
     try {
         fs::path search_dir = fs::path(base_path) / dir;
-        if (fs::exists(search_dir)) {
+        if (fsio::exists(search_dir)) {
             if (recursive) {
-                for (const auto& entry : fs::recursive_directory_iterator(search_dir)) {
+                for (const auto& entry : fs::recursive_directory_iterator(fsio::io(search_dir))) {
                     if (entry.is_regular_file()) {
                         std::string filename = entry.path().filename().string();
                         if (std::regex_match(filename, re)) {
                             // Make path relative to base_path
-                            std::string rel_path = fs::relative(entry.path(), base_path).string();
+                            std::string rel_path = fsio::relative(fsio::logical(entry.path()), base_path).string();
                             result.push_back(rel_path);
                         }
                     }
                 }
             } else {
-                for (const auto& entry : fs::directory_iterator(search_dir)) {
+                for (const auto& entry : fs::directory_iterator(fsio::io(search_dir))) {
                     if (entry.is_regular_file()) {
                         std::string filename = entry.path().filename().string();
                         if (std::regex_match(filename, re)) {
                             // Make path relative to base_path
-                            std::string rel_path = fs::relative(entry.path(), base_path).string();
+                            std::string rel_path = fsio::relative(fsio::logical(entry.path()), base_path).string();
                             result.push_back(rel_path);
                         }
                     }
@@ -684,7 +684,7 @@ std::string BuildscriptParser::resolve_path(const std::string& path, const std::
 
     // Normalize the path
     try {
-        abs_path = fs::canonical(abs_path);
+        abs_path = fsio::canonical(abs_path);
     } catch (...) {
         // If canonical fails (file doesn't exist yet), use absolute path
         abs_path = fs::absolute(abs_path).lexically_normal();
@@ -731,7 +731,7 @@ void BuildscriptParser::set_variables(const std::map<std::string, std::string>& 
 }
 
 Solution BuildscriptParser::parse(const std::string& filepath) {
-    std::ifstream file(filepath);
+    std::ifstream file(fsio::io(filepath));
     if (!file.is_open()) {
         throw std::runtime_error("Cannot open buildscript: " + filepath);
     }
@@ -2053,7 +2053,7 @@ void BuildscriptParser::process_include(const std::string& include_path, ParseSt
     std::string canonical_path;
 
     try {
-        canonical_path = fs::canonical(full_path).string();
+        canonical_path = fsio::canonical(full_path).string();
     } catch (const std::exception&) {
         // If canonical fails, try with absolute path
         canonical_path = fs::absolute(full_path).string();
@@ -2066,13 +2066,13 @@ void BuildscriptParser::process_include(const std::string& include_path, ParseSt
     }
 
     // Check if file exists
-    if (!fs::exists(canonical_path)) {
+    if (!fsio::exists(canonical_path)) {
         std::cerr << "Warning: Include file not found: " << include_path << "\n";
         return;
     }
 
     // Read and parse the included file
-    std::ifstream file(canonical_path);
+    std::ifstream file(fsio::io(canonical_path));
     if (!file.is_open()) {
         std::cerr << "Warning: Cannot open include file: " << include_path << "\n";
         return;
@@ -5148,7 +5148,7 @@ PackageFindResult BuildscriptParser::find_vulkan() {
             result.error_message = "Android NDK not found. Set ANDROID_NDK_HOME or ANDROID_HOME.";
             return result;
         }
-        if (!fs::exists(android_sdk::ndk_sysroot(*ndk) / "usr" / "include" / "vulkan" / "vulkan.h")) {
+        if (!fsio::exists(android_sdk::ndk_sysroot(*ndk) / "usr" / "include" / "vulkan" / "vulkan.h")) {
             result.error_message = "vulkan/vulkan.h not found in the NDK sysroot (" + ndk->string() + ")";
             return result;
         }
@@ -5165,7 +5165,7 @@ PackageFindResult BuildscriptParser::find_vulkan() {
         fs::path include_path = sdk_path / "Include";
         fs::path lib_path = sdk_path / "Lib";
 
-        if (fs::exists(include_path) && fs::exists(lib_path)) {
+        if (fsio::exists(include_path) && fsio::exists(lib_path)) {
             result.found = true;
             result.include_dirs = include_path.string();
             result.library_dirs = lib_path.string();
@@ -5184,14 +5184,14 @@ PackageFindResult BuildscriptParser::find_vulkan() {
     if (result.found && result.include_dirs.empty()) {
         // pkg-config found Vulkan but no -I flags (system include path)
         // Set default include path for vulkan/vulkan.h
-        if (fs::exists("/usr/include/vulkan/vulkan.h")) {
+        if (fsio::exists("/usr/include/vulkan/vulkan.h")) {
             result.include_dirs = "/usr/include";
         }
     }
 
     if (!result.found) {
         // Fallback: Check standard paths
-        if (fs::exists("/usr/include/vulkan/vulkan.h")) {
+        if (fsio::exists("/usr/include/vulkan/vulkan.h")) {
             result.found = true;
             result.include_dirs = "/usr/include";
             result.libraries = "vulkan";
@@ -5217,7 +5217,7 @@ PackageFindResult BuildscriptParser::find_opengl() {
             result.error_message = "Android NDK not found. Set ANDROID_NDK_HOME or ANDROID_HOME.";
             return result;
         }
-        if (!fs::exists(android_sdk::ndk_sysroot(*ndk) / "usr" / "include" / "GLES3" / "gl3.h")) {
+        if (!fsio::exists(android_sdk::ndk_sysroot(*ndk) / "usr" / "include" / "GLES3" / "gl3.h")) {
             result.error_message = "GLES3/gl3.h not found in the NDK sysroot (" + ndk->string() + ")";
             return result;
         }
@@ -5238,7 +5238,7 @@ PackageFindResult BuildscriptParser::find_opengl() {
 
     if (!result.found) {
         // Fallback: Check standard paths
-        if (fs::exists("/usr/include/GL/gl.h")) {
+        if (fsio::exists("/usr/include/GL/gl.h")) {
             result.found = true;
             result.include_dirs = "/usr/include";
             result.libraries = "GL";
@@ -5270,12 +5270,12 @@ PackageFindResult BuildscriptParser::find_sdl2() {
         fs::path lib_path = sdk_path / "lib" / "x64";
 
         // Try alternate paths
-        if (!fs::exists(lib_path)) {
+        if (!fsio::exists(lib_path)) {
             lib_path = sdk_path / "lib";
         }
 
-        if (fs::exists(include_path / "SDL.h") ||
-            fs::exists(include_path / "SDL2" / "SDL.h")) {
+        if (fsio::exists(include_path / "SDL.h") ||
+            fsio::exists(include_path / "SDL2" / "SDL.h")) {
             result.found = true;
             result.include_dirs = include_path.string();
             result.library_dirs = lib_path.string();
@@ -5294,12 +5294,12 @@ PackageFindResult BuildscriptParser::find_sdl2() {
 
         for (const auto& path : search_paths) {
             fs::path sdk_path(path);
-            if (fs::exists(sdk_path / "include" / "SDL.h") ||
-                fs::exists(sdk_path / "include" / "SDL2" / "SDL.h")) {
+            if (fsio::exists(sdk_path / "include" / "SDL.h") ||
+                fsio::exists(sdk_path / "include" / "SDL2" / "SDL.h")) {
                 result.found = true;
                 result.include_dirs = (sdk_path / "include").string();
                 fs::path lib_path = sdk_path / "lib" / "x64";
-                if (!fs::exists(lib_path)) {
+                if (!fsio::exists(lib_path)) {
                     lib_path = sdk_path / "lib";
                 }
                 result.library_dirs = lib_path.string();
@@ -5319,7 +5319,7 @@ PackageFindResult BuildscriptParser::find_sdl2() {
 
     if (!result.found) {
         // Fallback
-        if (fs::exists("/usr/include/SDL2/SDL.h")) {
+        if (fsio::exists("/usr/include/SDL2/SDL.h")) {
             result.found = true;
             result.include_dirs = "/usr/include/SDL2";
             result.libraries = "SDL2";
@@ -5350,11 +5350,11 @@ PackageFindResult BuildscriptParser::find_sdl3() {
         fs::path include_path = sdk_path / "include";
         fs::path lib_path = sdk_path / "lib" / "x64";
 
-        if (!fs::exists(lib_path)) {
+        if (!fsio::exists(lib_path)) {
             lib_path = sdk_path / "lib";
         }
 
-        if (fs::exists(include_path / "SDL3" / "SDL.h")) {
+        if (fsio::exists(include_path / "SDL3" / "SDL.h")) {
             result.found = true;
             result.include_dirs = include_path.string();
             result.library_dirs = lib_path.string();
@@ -5373,11 +5373,11 @@ PackageFindResult BuildscriptParser::find_sdl3() {
 
         for (const auto& path : search_paths) {
             fs::path sdk_path(path);
-            if (fs::exists(sdk_path / "include" / "SDL3" / "SDL.h")) {
+            if (fsio::exists(sdk_path / "include" / "SDL3" / "SDL.h")) {
                 result.found = true;
                 result.include_dirs = (sdk_path / "include").string();
                 fs::path lib_path = sdk_path / "lib" / "x64";
-                if (!fs::exists(lib_path)) {
+                if (!fsio::exists(lib_path)) {
                     lib_path = sdk_path / "lib";
                 }
                 result.library_dirs = lib_path.string();
@@ -5397,7 +5397,7 @@ PackageFindResult BuildscriptParser::find_sdl3() {
 
     if (!result.found) {
         // Fallback
-        if (fs::exists("/usr/include/SDL3/SDL.h")) {
+        if (fsio::exists("/usr/include/SDL3/SDL.h")) {
             result.found = true;
             result.include_dirs = "/usr/include/SDL3";
             result.libraries = "SDL3";
@@ -5457,7 +5457,7 @@ PackageFindResult BuildscriptParser::find_directx9() {
 
     if (dxsdk_dir) {
         sdk_path = fs::path(dxsdk_dir);
-        if (fs::exists(sdk_path / "Include" / "d3d9.h")) {
+        if (fsio::exists(sdk_path / "Include" / "d3d9.h")) {
             found_sdk = true;
         }
     }
@@ -5473,7 +5473,7 @@ PackageFindResult BuildscriptParser::find_directx9() {
 
         for (const auto& path : search_paths) {
             fs::path candidate(path);
-            if (fs::exists(candidate / "Include" / "d3d9.h")) {
+            if (fsio::exists(candidate / "Include" / "d3d9.h")) {
                 sdk_path = candidate;
                 found_sdk = true;
                 break;
@@ -5486,14 +5486,14 @@ PackageFindResult BuildscriptParser::find_directx9() {
         fs::path lib_path_x86 = sdk_path / "Lib" / "x86";
         fs::path lib_path_x64 = sdk_path / "Lib" / "x64";
 
-        if (fs::exists(include_path) && (fs::exists(lib_path_x86) || fs::exists(lib_path_x64))) {
+        if (fsio::exists(include_path) && (fsio::exists(lib_path_x86) || fsio::exists(lib_path_x64))) {
             result.found = true;
             result.include_dirs = include_path.string();
             // Default to x86 for legacy/Source Engine compatibility
-            if (fs::exists(lib_path_x86)) {
+            if (fsio::exists(lib_path_x86)) {
                 result.library_dirs = lib_path_x86.string();
             }
-            if (fs::exists(lib_path_x64)) {
+            if (fsio::exists(lib_path_x64)) {
                 result.library_dirs_x64 = lib_path_x64.string();
             }
             result.libraries = "d3d9.lib;d3dx9.lib;dinput8.lib;dxguid.lib";
@@ -5525,7 +5525,7 @@ PackageFindResult BuildscriptParser::find_directx10() {
 
     if (dxsdk_dir) {
         sdk_path = fs::path(dxsdk_dir);
-        if (fs::exists(sdk_path / "Include" / "d3d10.h")) {
+        if (fsio::exists(sdk_path / "Include" / "d3d10.h")) {
             found_sdk = true;
         }
     }
@@ -5541,7 +5541,7 @@ PackageFindResult BuildscriptParser::find_directx10() {
 
         for (const auto& path : search_paths) {
             fs::path candidate(path);
-            if (fs::exists(candidate / "Include" / "d3d10.h")) {
+            if (fsio::exists(candidate / "Include" / "d3d10.h")) {
                 sdk_path = candidate;
                 found_sdk = true;
                 break;
@@ -5554,14 +5554,14 @@ PackageFindResult BuildscriptParser::find_directx10() {
         fs::path lib_path_x86 = sdk_path / "Lib" / "x86";
         fs::path lib_path_x64 = sdk_path / "Lib" / "x64";
 
-        if (fs::exists(include_path) && (fs::exists(lib_path_x86) || fs::exists(lib_path_x64))) {
+        if (fsio::exists(include_path) && (fsio::exists(lib_path_x86) || fsio::exists(lib_path_x64))) {
             result.found = true;
             result.include_dirs = include_path.string();
             // Default to x86 for legacy/Source Engine compatibility
-            if (fs::exists(lib_path_x86)) {
+            if (fsio::exists(lib_path_x86)) {
                 result.library_dirs = lib_path_x86.string();
             }
-            if (fs::exists(lib_path_x64)) {
+            if (fsio::exists(lib_path_x64)) {
                 result.library_dirs_x64 = lib_path_x64.string();
             }
             result.libraries = "d3d10.lib;d3dx10.lib;dxgi.lib";

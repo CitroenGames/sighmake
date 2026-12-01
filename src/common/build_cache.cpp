@@ -36,7 +36,7 @@ static std::vector<std::string> split(const std::string& str, char delim) {
 bool BuildCache::write(const std::string& output_dir) const {
     fs::path cache_path = fs::path(output_dir) / CACHE_FILENAME;
 
-    std::ofstream out(cache_path);
+    std::ofstream out(fsio::io(cache_path));
     if (!out) {
         std::cerr << "Warning: Failed to write build cache: " << cache_path << "\n";
         return false;
@@ -78,7 +78,7 @@ bool BuildCache::write(const std::string& output_dir) const {
 std::optional<BuildCache> BuildCache::read(const std::string& dir) {
     fs::path cache_path = fs::path(dir) / CACHE_FILENAME;
 
-    std::ifstream in(cache_path);
+    std::ifstream in(fsio::io(cache_path));
     if (!in) {
         return std::nullopt;
     }

@@ -61,6 +61,14 @@ subsystem = Console
 libs[Win32] = advapi32.lib, winhttp.lib
 libs[x64] = advapi32.lib, winhttp.lib
 
+# Windows manifest: longPathAware (paths beyond MAX_PATH; see src/common/long_path.hpp)
+if (windows) {
+manifest_additional_files[Debug|Win32] = src\sighmake.manifest
+manifest_additional_files[Release|Win32] = src\sighmake.manifest
+manifest_additional_files[Debug|x64] = src\sighmake.manifest
+manifest_additional_files[Release|x64] = src\sighmake.manifest
+}
+
 # Precompiled header settings
 pch = Use
 pch_header = src/pch.h
