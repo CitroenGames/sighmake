@@ -2449,8 +2449,11 @@ pipe. Without this, `make -j` with GNU Make 3.81 (the macOS system make) does no
 out.
 
 The Visual Studio generator (`-g vcxproj`) supports SDK-style C# executables and
-libraries alongside native projects. Install Visual Studio and a .NET SDK that
-supports the requested target framework.
+libraries alongside native projects. Install a .NET SDK that supports the
+requested target framework. A solution of only C# projects needs no Visual Studio
+on any host: the generator writes the `.csproj` files and a `.slnx`, which
+`dotnet build` builds and Visual Studio 2022 17.14+ or Rider open. Visual Studio
+is required only when the solution also contains native projects.
 
 ```ini
 [solution]

@@ -120,7 +120,9 @@ See [Make](usage.md#make) and [Stripping and debug information](usage.md#strippi
 
 ### C# Quick Start
 
-Install Visual Studio and a .NET SDK supporting your chosen target framework.
+Install a .NET SDK supporting your chosen target framework. A solution of only C# projects needs no Visual Studio:
+`-g vcxproj` writes the `.csproj` files and a `.slnx` on every host, and `dotnet build` builds them. Visual Studio is
+needed only when the solution also has native projects.
 For example, save this as `managed.buildscript`:
 
 ```ini
