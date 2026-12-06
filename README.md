@@ -34,7 +34,6 @@ version control.
 - Visual Studio solution folders and project filters
 - `find_package()` support for common SDKs such as Vulkan, SDL, DirectX, and OpenGL
 - Visual Studio solution conversion back to buildscripts
-- Valve VPC conversion entry point
 - Release updater with `sighmake update`
 
 ## Quick Install
@@ -162,7 +161,6 @@ package declarations are not yet supported.
 sighmake <input-file> [options]
 sighmake --build <dir> [build-options]
 sighmake --convert <file.sln|.slnx|.vcxproj|.vcproj> [options]
-sighmake convert vpc <file.vpc> [options]
 ```
 
 Common generation options:

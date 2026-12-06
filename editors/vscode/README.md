@@ -76,7 +76,6 @@ The extension can run current sighmake workflows from VS Code:
 - `sighmake: Generate Dependency Report` - generates with `--export-deps`
 - `sighmake: Build`, `sighmake: Build Target`, `sighmake: Rebuild`, and `sighmake: Clean` - run `sighmake --build`
 - `sighmake: Convert .sln/.slnx to Buildscripts` - runs `sighmake --convert`
-- `sighmake: Convert VPC to Buildscripts` - runs `sighmake convert vpc`
 - `sighmake: List Generators` and `sighmake: List Toolsets`
 
 Settings such as `sighmake.executablePath`, `sighmake.defaultGenerator`, `sighmake.defaultBuildDir`, `sighmake.defaultToolset`, `sighmake.defaultParallelJobs`, `sighmake.exportDeps`, and `sighmake.defines` control the command arguments.

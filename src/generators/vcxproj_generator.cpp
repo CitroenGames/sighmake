@@ -1070,6 +1070,9 @@ bool VcxprojGenerator::generate_vcxproj(const Project& project, const Solution& 
         cl.append_child("MinimalRebuild").text() = cfg.cl_compile.minimal_rebuild ? "true" : "false";
         if (!cfg.cl_compile.basic_runtime_checks.empty())
             cl.append_child("BasicRuntimeChecks").text() = cfg.cl_compile.basic_runtime_checks.c_str();
+        else if (!cfg.cl_compile.optimization.empty() && cfg.cl_compile.optimization != "Disabled")
+            // MSBuild defaults to /RTC1 for Debug configurations, which cl rejects together with /O1, /O2 or /Ox (D8016).
+            cl.append_child("BasicRuntimeChecks").text() = "Default";
         if (!cfg.cl_compile.buffer_security_check)
             cl.append_child("BufferSecurityCheck").text() = "false";
         // Always write ForceConformanceInForLoopScope explicitly

@@ -196,7 +196,6 @@ Convert supported input formats:
 ```bash
 sighmake CMakeLists.txt -g buildscript
 sighmake --convert MySolution.slnx
-sighmake convert vpc project.vpc
 ```
 
 ## Run Tests

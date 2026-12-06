@@ -24,7 +24,6 @@
     "onCommand:sighmake.rebuild",
     "onCommand:sighmake.clean",
     "onCommand:sighmake.convertSolution",
-    "onCommand:sighmake.convertVpc",
     "onCommand:sighmake.listGenerators",
     "onCommand:sighmake.listToolsets"
   ],
@@ -84,10 +83,6 @@
       {
         "command": "sighmake.convertSolution",
         "title": "sighmake: Convert .sln/.slnx to Buildscripts"
-      },
-      {
-        "command": "sighmake.convertVpc",
-        "title": "sighmake: Convert VPC to Buildscripts"
       },
       {
         "command": "sighmake.listGenerators",

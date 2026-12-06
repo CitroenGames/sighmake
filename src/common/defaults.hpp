@@ -3,7 +3,7 @@
 #include <string>
 #include <vector>
 
-// Central defaults applied when an input file (buildscript, CMakeLists, VPC,
+// Central defaults applied when an input file (buildscript, CMakeLists,
 // .vcxproj/.sln) does not declare its own values. Kept in one place so every
 // parser and the CLI agree on what an unspecified solution looks like.
 

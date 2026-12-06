@@ -3,7 +3,6 @@
 #include "parsers/buildscript_parser.hpp"
 #include "parsers/vcxproj_reader.hpp"
 #include "parsers/vcproj_reader.hpp"
-#include "parsers/vpc_parser.hpp"
 #include "generators/vcxproj_generator.hpp"
 #include "common/output_manifest.hpp"
 #include "pugixml.hpp"
@@ -203,37 +202,6 @@ TEST_CASE("buildscript writer keeps vcxproj filters on a round trip", "[bugfix3_
     REQUIRE(solution.projects.size() == 1);
     CHECK(bugfix3_vs_filters(solution.projects[0]) == before);
     CHECK(solution.projects[0].sources.size() == project.sources.size());
-}
-
-TEST_CASE("buildscript writer keeps VPC $Folder and vcproj filters", "[bugfix3_vs]") {
-    Bugfix3VsTempDir dir("filters_vpc");
-    VpcParser vpc;
-    auto vpc_solution = vpc.parse_string(R"(
-$Project "App"
-{
-    $Folder "Source Files"
-    {
-        $File "main.cpp"
-        $Folder "Sub"
-        {
-            $File "deep.cpp"
-        }
-    }
-    $File "root.cpp"
-}
-)");
-    REQUIRE(vpc_solution.projects.size() == 1);
-    auto before = bugfix3_vs_filters(vpc_solution.projects[0]);
-    REQUIRE(before["deep.cpp"] == "Source Files/Sub");
-    vpc_solution.projects[0].configurations["Debug|x64"].config_type = "Application";
-
-    const fs::path script = dir.path / "App.buildscript";
-    BuildscriptWriter writer;
-    REQUIRE(writer.write_buildscript(vpc_solution.projects[0], script.string(), {"Debug"}, {"x64"}));
-    BuildscriptParser parser;
-    Solution solution = parser.parse(script.string());
-    REQUIRE(solution.projects.size() == 1);
-    CHECK(bugfix3_vs_filters(solution.projects[0]) == before);
 }
 
 TEST_CASE("buildscript writer unsets a per-config string setting that is empty in a later config", "[bugfix3_vs]") {

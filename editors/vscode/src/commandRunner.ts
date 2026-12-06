@@ -19,7 +19,6 @@ export function registerSighmakeCommands(context: vscode.ExtensionContext) {
         vscode.commands.registerCommand('sighmake.rebuild', () => runner.build({ cleanFirst: true })),
         vscode.commands.registerCommand('sighmake.clean', () => runner.build({ cleanOnly: true })),
         vscode.commands.registerCommand('sighmake.convertSolution', () => runner.convertSolution()),
-        vscode.commands.registerCommand('sighmake.convertVpc', () => runner.convertVpc()),
         vscode.commands.registerCommand('sighmake.listGenerators', () => runner.runInfoCommand(['--list'])),
         vscode.commands.registerCommand('sighmake.listToolsets', () => runner.runInfoCommand(['--list-toolsets']))
     );
@@ -120,23 +119,6 @@ class SighmakeCommandRunner {
         }
 
         this.runSighmake(args, path.dirname(file.fsPath));
-    }
-
-    async convertVpc(): Promise<void> {
-        const files = await vscode.window.showOpenDialog({
-            canSelectFiles: true,
-            canSelectFolders: false,
-            canSelectMany: false,
-            filters: {
-                'Valve VPC files': ['vpc']
-            },
-            openLabel: 'Convert'
-        });
-
-        const file = files?.[0];
-        if (!file) return;
-
-        this.runSighmake(['convert', 'vpc', file.fsPath], path.dirname(file.fsPath));
     }
 
     async runInfoCommand(args: string[]): Promise<void> {

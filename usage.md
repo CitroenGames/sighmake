@@ -82,12 +82,11 @@ configuration.
 sighmake <input-file> [generation-options]
 sighmake --build <directory> [build-options]
 sighmake --convert <file.sln|.slnx|.vcxproj|.vcproj> [options]
-sighmake convert vpc <file.vpc>
 sighmake update [--check-only] [--force]
 sighmake --version
 ```
 
-`--build`, `--convert`, `convert`, `update` (alias `--update`), and
+`--build`, `--convert`, `update` (alias `--update`), and
 `--version`/`-V` are recognized only as the first argument. Placing them after
 an input file produces an "Unexpected argument" error.
 
@@ -1405,8 +1404,8 @@ src/kernels_avx2.cpp:cflags = /arch:AVX2
 
 The Visual Studio converters preserve the setting: an imported `.vcxproj` with
 `EnableEnhancedInstructionSet` produces a `simd = ...` line, and old `.vcproj`
-values map to `StreamingSIMDExtensions` and `StreamingSIMDExtensions2`. The VPC
-converter does not translate `/arch:` flags.
+values map to `StreamingSIMDExtensions` and `StreamingSIMDExtensions2`.
+
 
 ### Make
 
@@ -2148,17 +2147,6 @@ buildscript equivalent, so review the generated files and regenerate/build them
 before removing the originals.
 
 Add `--export-deps` to write an HTML dependency report during conversion.
-
-### VPC to buildscript
-
-```text
-sighmake convert vpc game.vpc
-```
-
-The VPC parser supports a practical subset including macros, conditions,
-projects, folders, files, configurations, compiler/linker properties, libraries,
-and pre/post-build events. Unsupported VPC keywords are skipped. Review the
-result rather than treating conversion as a lossless round trip.
 
 ### CMake input
 

@@ -3,7 +3,6 @@
 #include "parsers/buildscript_parser.hpp"
 #include "parsers/vcxproj_reader.hpp"
 #include "parsers/vcproj_reader.hpp"
-#include "parsers/vpc_parser.hpp"
 #include "generators/vcxproj_generator.hpp"
 #include "pugixml.hpp"
 
@@ -101,30 +100,6 @@ TEST_CASE("vcxproj reader: ResourceCompile %(PreprocessorDefinitions) is not rep
           std::vector<std::string>{"RC_ONLY"});
 }
 
-TEST_CASE("VPC: $Folder sets the filter of the files it contains", "[bugfix2_vs]") {
-    VpcParser parser;
-    auto sol = parser.parse_string(R"(
-$Project "App"
-{
-    $Folder "Source Files"
-    {
-        $File "main.cpp"
-        $Folder "Sub"
-        {
-            $File "deep.cpp"
-        }
-    }
-    $File "root.cpp"
-}
-)");
-    REQUIRE(sol.projects.size() == 1);
-    std::map<std::string, std::string> filters;
-    for (const auto& s : sol.projects[0].sources) filters[fs::path(s.path).filename().string()] = s.filter;
-    CHECK(filters["main.cpp"] == "Source Files");
-    CHECK(filters["deep.cpp"] == "Source Files/Sub");
-    CHECK(filters["root.cpp"] == "");
-}
-
 TEST_CASE("vcproj reader: MIDL DefaultCharType Ascii maps to a valid value", "[bugfix2_vs]") {
     // VCProjectEngine midlCharOption: 0 = unsigned, 1 = signed, 2 = ascii7.
     Bugfix2VsTempDir dir("vcproj_midl_char");
@@ -171,30 +146,6 @@ nasm = boot.asm
     }
     CHECK(win_rules > 0);
     CHECK(linux_rules == 0);
-}
-
-TEST_CASE("VPC: linker $AdditionalOptions honours $BASE", "[bugfix2_vs]") {
-    VpcParser parser;
-    auto sol = parser.parse_string(R"(
-$Project "App"
-{
-    $Configuration "Debug"
-    {
-        $Linker
-        {
-            $AdditionalOptions "/FIRST"
-            $AdditionalOptions "$BASE /SECOND"
-        }
-    }
-}
-)");
-    REQUIRE(sol.projects.size() == 1);
-    const auto& cfgs = sol.projects[0].configurations;
-    REQUIRE(!cfgs.empty());
-    for (const auto& [key, cfg] : cfgs) {
-        if (key.rfind("Debug|", 0) != 0) continue;
-        CHECK(cfg.link.additional_options == "/FIRST /SECOND");
-    }
 }
 
 TEST_CASE("buildscript writer: per-config compiler/linker settings are not taken from the first config only", "[bugfix2_vs]") {

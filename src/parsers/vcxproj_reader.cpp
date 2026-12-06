@@ -31,12 +31,6 @@ std::pair<std::string, std::string> VcxprojReader::parse_config_platform(const s
     return {label, "Win32"};
 }
 
-// Helper function to filter out VPC-related commands from build events
-static std::string filter_vpc_commands(const std::string& command) {
-    // Return command unchanged to preserve VPC commands
-    return command;
-}
-
 // Helper function to normalize paths using std::filesystem
 // Canonical form for comparing two dir-path strings: forward slashes, a single
 // trailing slash. Only used to decide whether an OutDir/IntDir we just read
@@ -1164,11 +1158,10 @@ Project VcxprojReader::read_vcxproj(const std::string& filepath) {
                 cfg.bscmake.output_file = normalize_path(n.text().as_string());
         }
 
-        // Build events (filter out VPC-related commands and normalize paths)
+        // Build events (normalize paths)
         if (auto pre_build = item_def.child("PreBuildEvent")) {
             if (auto n = pre_build.child("Command")) {
                 std::string cmd = n.text().as_string();
-                cmd = filter_vpc_commands(cmd);
                 cfg.pre_build_event.command = normalize_command_paths(cmd);
             }
             if (auto n = pre_build.child("Message"))
@@ -1177,7 +1170,6 @@ Project VcxprojReader::read_vcxproj(const std::string& filepath) {
         if (auto pre_link = item_def.child("PreLinkEvent")) {
             if (auto n = pre_link.child("Command")) {
                 std::string cmd = n.text().as_string();
-                cmd = filter_vpc_commands(cmd);
                 cfg.pre_link_event.command = normalize_command_paths(cmd);
             }
             if (auto n = pre_link.child("Message"))
@@ -1186,7 +1178,6 @@ Project VcxprojReader::read_vcxproj(const std::string& filepath) {
         if (auto post_build = item_def.child("PostBuildEvent")) {
             if (auto n = post_build.child("Command")) {
                 std::string cmd = n.text().as_string();
-                cmd = filter_vpc_commands(cmd);
                 cfg.post_build_event.command = normalize_command_paths(cmd);
             }
             if (auto n = post_build.child("Message"))

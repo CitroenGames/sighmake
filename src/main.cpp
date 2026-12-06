@@ -3,7 +3,6 @@
 #include "version.hpp"
 #include "parsers/buildscript_parser.hpp"
 #include "parsers/cmake_parser.hpp"
-#include "parsers/vpc_parser.hpp"
 #include "generators/vcxproj_generator.hpp"
 #include "generators/makefile_generator.hpp"
 #include "generators/deps_exporter.hpp"
@@ -25,8 +24,7 @@ void print_usage(const char* program_name) {
     std::cout << "Usage:\n";
     std::cout << "  " << program_name << " <input-file> [options]\n";
     std::cout << "  " << program_name << " --build <dir> [build-options]\n";
-    std::cout << "  " << program_name << " --convert <file.sln|.slnx|.vcxproj|.vcproj> [options]\n";
-    std::cout << "  " << program_name << " convert vpc <file.vpc> [options]\n\n";
+    std::cout << "  " << program_name << " --convert <file.sln|.slnx|.vcxproj|.vcproj> [options]\n\n";
     std::cout << "Input formats:\n";
     std::cout << "  .buildscript               Sighmake buildscript (INI-style)\n";
     std::cout << "  CMakeLists.txt / .cmake    CMake project files\n\n";
@@ -63,8 +61,7 @@ void print_usage(const char* program_name) {
     std::cout << "  -j, --parallel <N>         Parallel build jobs\n\n";
     std::cout << "Conversion:\n";
     std::cout << "  -c, --convert              Convert Visual Studio solutions (.sln/.slnx) or\n";
-    std::cout << "                             single projects (.vcxproj/.vcproj) to buildscripts\n";
-    std::cout << "  convert vpc <file.vpc>     Convert Valve VPC file to buildscript\n\n";
+    std::cout << "                             single projects (.vcxproj/.vcproj) to buildscripts\n\n";
     std::cout << "Info:\n";
     std::cout << "  -V, --version              Show sighmake version (first argument only)\n";
     std::cout << "      update [options]      Update sighmake from GitHub releases\n";
@@ -82,8 +79,7 @@ void print_usage(const char* program_name) {
     std::cout << "  " << program_name << " --build . --config Debug --project MyPlugin --no-project-references\n";
     std::cout << "  " << program_name << " --convert solution.slnx\n";
     std::cout << "  " << program_name << " --convert legacy.vcproj\n";
-    std::cout << "  " << program_name << " update --check-only\n";
-    std::cout << "  " << program_name << " convert vpc project.vpc\n\n";
+    std::cout << "  " << program_name << " update --check-only\n\n";
     std::cout << "Environment variables:\n";
     std::cout << "  SIGHMAKE_DEFAULT_TOOLSET   Default toolset when -t is not specified\n";
     std::cout << "  SIGHMAKE_UPDATE_MANIFEST_URL Override updater manifest URL\n";
@@ -154,58 +150,6 @@ int main(int argc, char* argv[]) {
         }
 
         return vcxproj::updater::run_update(options);
-    }
-
-    // Handle "convert" subcommand
-    if (argc >= 2 && strcmp(argv[1], "convert") == 0) {
-        if (argc < 4) {
-            std::cerr << "Usage: " << argv[0] << " convert <format> <file>\n";
-            std::cerr << "Formats: vpc\n";
-            return 1;
-        }
-
-        std::string format = argv[2];
-        std::string input_file = argv[3];
-
-        if (format == "vpc") {
-            // Convert VPC to buildscript
-            if (!fsio::exists(input_file)) {
-                std::cerr << "Error: VPC file not found: " << input_file << "\n";
-                return 1;
-            }
-
-            try {
-                std::cout << "Parsing VPC file: " << input_file << "\n";
-
-                vcxproj::VpcParser parser;
-                vcxproj::Solution solution = parser.parse(input_file);
-
-
-        std::cout << "Solution: " << solution.name << "\n";
-                std::cout << "Projects: " << solution.projects.size() << "\n";
-
-                vcxproj::BuildscriptWriter writer;
-                std::string output_dir = fs::path(input_file).parent_path().string();
-                if (output_dir.empty()) {
-                    output_dir = ".";
-                }
-
-                if (!writer.write_solution_buildscripts(solution, output_dir)) {
-                    std::cerr << "Error: Failed to write buildscripts\n";
-                    return 1;
-                }
-
-                std::cout << "\nSuccess! Converted VPC to " << solution.projects.size() << " buildscript(s).\n";
-                return 0;
-
-            } catch (const std::exception& e) {
-                std::cerr << "Error: " << e.what() << "\n";
-                return 1;
-            }
-        } else {
-            std::cerr << "Error: Unknown format '" << format << "'. Supported formats: vpc\n";
-            return 1;
-        }
     }
 
     // Handle --build mode
