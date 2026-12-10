@@ -2373,8 +2373,9 @@ bool VcxprojGenerator::generate(Solution& solution, const std::string& output_di
         }
     }
 
-#ifndef _WIN32
-    // SDK-style C# projects and .NET 10 solutions do not require Visual Studio.
+    // A solution of only SDK-style C# projects needs no Visual Studio on any host: the projects build with `dotnet build`
+    // (the .NET SDK's MSBuild) and the .slnx solution opens in Visual Studio 2022 17.14+ and Rider. Visual Studio is
+    // detected (and required) only for solutions with native projects, below.
     const bool managed_only = !solution.projects.empty() &&
         std::all_of(solution.projects.begin(), solution.projects.end(), [](const auto& project) {
             return project.is_package_project || detect_project_language(project) == "C#";
@@ -2388,7 +2389,6 @@ bool VcxprojGenerator::generate(Solution& solution, const std::string& output_di
         const std::string name = solution.name.empty() ? solution.projects[0].name : solution.name;
         return generate_slnx(solution, (effective_build_root / (name + GENERATED_SLNX)).string());
     }
-#endif
 
     // 1. FIRST: Detect Visual Studio installation
     auto vs_info = VSDetector::detect_latest_vs();

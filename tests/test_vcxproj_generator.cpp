@@ -333,6 +333,50 @@ sources = plain.cpp
     CHECK_FALSE(plain.select_node("/Project/Target[@Name='SighmakeRestoreCSharpReferences']").node());
 }
 
+TEST_CASE("A managed-only solution generates without Visual Studio on every host", "[csharp][managed_only]") {
+    // Only SDK-style C# projects: generate() writes the .csproj files and one .slnx before any Visual Studio detection, on
+    // Windows too, so a machine with the .NET SDK and no Visual Studio (or one without the .NET workload) can generate them.
+    GeneratedProject gen;
+    gen.temp_dir = fs::temp_directory_path() / ("sighmake_managed_only_" + generate_uuid());
+    fs::create_directories(gen.temp_dir);
+    BuildscriptParser parser;
+    auto solution = parser.parse_string(R"(
+[solution]
+name = ManagedOnly
+configurations = Debug, Release
+platforms = x64
+[project:Game]
+language = C#
+type = dll
+target_framework = net10.0
+sources = Game.cs
+target_link_libraries(PUBLIC Contracts)
+[project:Contracts]
+language = C#
+type = dll
+target_framework = net10.0
+sources = Contracts.cs
+)", gen.temp_dir.string());
+    REQUIRE(solution.projects.size() == 2);
+    VcxprojGenerator generator;
+    REQUIRE(generator.generate(solution, gen.temp_dir.string()));
+    const fs::path build = gen.temp_dir / "build";
+    for (const auto& project : solution.projects)
+        CHECK(fs::exists(build / VcxprojGenerator::csproj_filename(project)));
+    // Always .slnx (never the Visual Studio version dependent .sln), and no native project files.
+    fs::path slnx;
+    bool native_files = false;
+    for (const auto& entry : fs::directory_iterator(build))
+    {
+        if (entry.path().extension() == ".slnx") slnx = entry.path();
+        native_files |= entry.path().extension() == ".vcxproj" || entry.path().extension() == ".sln";
+    }
+    REQUIRE_FALSE(slnx.empty());
+    CHECK(slnx.filename().string().rfind("ManagedOnly", 0) == 0);
+    CHECK(read_file(slnx).find(VcxprojGenerator::csproj_filename(solution.projects[0])) != std::string::npos);
+    CHECK_FALSE(native_files);
+}
+
 TEST_CASE("C# AppendTargetFrameworkToOutputPath is opt-in and assembly references emit HintPath", "[csharp]") {
     std::string settings;
     bool expect_node = false;
