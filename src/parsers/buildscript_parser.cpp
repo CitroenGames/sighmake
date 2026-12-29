@@ -703,23 +703,24 @@ std::string BuildscriptParser::resolve_path(const std::string& path, const std::
 SourceFile* BuildscriptParser::find_or_create_source(const std::string& path, ParseState& state) {
     if (!state.current_project) return nullptr;
 
-    // Resolve path relative to base_path to get absolute path
-    std::string abs_path_str = resolve_path(path, state.base_path);
-    std::string active_filter = state.get_current_file_filter_path();
+    return find_or_create_resolved_source(resolve_path(path, state.base_path), state);
+}
 
-    // Look for existing entry using absolute path
-    for (auto& src : state.current_project->sources) {
-        if (src.path == abs_path_str) {
-            if (!active_filter.empty()) {
-                src.filter = active_filter;
-            }
-            return &src;
-        }
+SourceFile* BuildscriptParser::find_or_create_resolved_source(const std::string& abs_path_str, ParseState& state) {
+    auto& projects = state.solution->projects;
+    if (state.source_indices.size() < projects.size()) state.source_indices.resize(projects.size());
+    auto& index = state.source_indices[state.current_project - projects.data()];
+    auto& sources = state.current_project->sources;
+    auto [entry, inserted] = index.try_emplace(abs_path_str, sources.size());
+    std::string active_filter = state.get_current_file_filter_path();
+    if (!inserted) {
+        auto& src = sources[entry->second];
+        if (!active_filter.empty()) src.filter = active_filter;
+        return &src;
     }
 
     // Create new entry with absolute path
-    state.current_project->sources.emplace_back();
-    auto& src = state.current_project->sources.back();
+    auto& src = sources.emplace_back();
     src.path = abs_path_str;
     src.type = get_file_type(abs_path_str);
     src.filter = active_filter;
@@ -2359,12 +2360,9 @@ bool BuildscriptParser::parse_project_basic_setting(const std::string& key, cons
 void BuildscriptParser::add_scoped_source(const std::string& path, const std::vector<std::string>& scope,
                                           ParseState& state) {
     if (!state.current_project) return;
-    const std::string abs_path = resolve_path(path, state.base_path);
-    const bool existed = std::any_of(state.current_project->sources.begin(), state.current_project->sources.end(),
-                                     [&](const SourceFile& src) { return src.path == abs_path; });
-    SourceFile* file = find_or_create_source(path, state);
-    if (!file) return;
-    if (!existed) {
+    const auto previous_size = state.current_project->sources.size();
+    SourceFile* file = find_or_create_resolved_source(path, state);
+    if (state.current_project->sources.size() != previous_size) {
         file->platforms = scope;
     } else if (!file->platforms.empty()) {
         if (scope.empty()) {
@@ -2407,7 +2405,7 @@ bool BuildscriptParser::parse_project_source_setting(const std::string& key, con
 
                 // If condition matches, add the file now
                 if (include) {
-                    add_scoped_source(path, scope_for(condition), state);
+                    add_scoped_source(abs_path, scope_for(condition), state);
                 }
             }
         }
@@ -2424,7 +2422,7 @@ bool BuildscriptParser::parse_project_source_setting(const std::string& key, con
 
             // Non-wildcard without condition: add unconditionally
             if (!is_wildcard_path(path)) {
-                add_scoped_source(path, scope_for(condition), state);
+                add_scoped_source(resolve_path(path, state.base_path), scope_for(condition), state);
                 continue;
             }
 
@@ -2444,7 +2442,7 @@ bool BuildscriptParser::parse_project_source_setting(const std::string& key, con
                 }
 
                 // No override, add from wildcard
-                add_scoped_source(expanded_path, scope_for(condition), state);
+                add_scoped_source(abs_path, scope_for(condition), state);
             }
         }
     } else if (key == "headers" || key == "includes_files") {

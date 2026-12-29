@@ -159,6 +159,79 @@ TEST_CASE("Just My Code emits exact compiler XML only for selected configuration
     CHECK(doc.select_nodes("//SupportJustMyCode").size() == expected.size());
 }
 
+TEST_CASE("C# regeneration preserves unchanged projects and escapes literal source names", "[csharp]") {
+    GeneratedProject gen;
+    gen.temp_dir = fs::temp_directory_path() / ("sighmake_csharp_" + generate_uuid());
+    fs::create_directories(gen.temp_dir);
+    std::ofstream(gen.temp_dir / "A;B.cs") << "class Example {}";
+    BuildscriptParser parser;
+    auto solution = parser.parse_string(R"(
+[solution]
+name = Managed
+configurations = Debug, Release
+platforms = x64
+[project:First]
+language = C#
+type = dll
+target_framework = net10.0
+sources = *.cs, Other.cs, Other.cs
+Other.cs:excluded[Release|x64] = true
+[project:Second]
+language = C#
+type = dll
+target_framework = net10.0
+sources = Other.cs
+)", gen.temp_dir.string());
+    REQUIRE(solution.projects.size() == 2);
+    auto& project = solution.projects[0];
+    REQUIRE(project.sources.size() == 2);
+    REQUIRE(solution.projects[1].sources.size() == 1);
+    const auto path = gen.temp_dir / "First.csproj";
+    VcxprojGenerator generator;
+    REQUIRE(generator.generate_csproj(project, solution, path.string()));
+    const auto original = read_file(path);
+    CHECK(original.find("Include=\"A%3BB.cs\"") != std::string::npos);
+    CHECK(original.find("!='Release|x64'") != std::string::npos);
+
+    // Backdate the file so even a fast rewrite on a coarse filesystem is detectable.
+    fs::last_write_time(path, fs::last_write_time(path) - std::chrono::hours(1));
+    const auto previous = fs::last_write_time(path);
+    REQUIRE(generator.generate_csproj(project, solution, path.string()));
+    CHECK(fs::last_write_time(path) == previous);
+    project.target_framework = "net9.0";
+    REQUIRE(generator.generate_csproj(project, solution, path.string()));
+    CHECK(read_file(path).find("<TargetFramework>net9.0</TargetFramework>") != std::string::npos);
+}
+
+TEST_CASE("C# code-behind pairs only with XAML in its own directory", "[csharp]") {
+    GeneratedProject gen;
+    gen.temp_dir = fs::temp_directory_path() / ("sighmake_xaml_" + generate_uuid());
+    fs::create_directories(gen.temp_dir);
+    BuildscriptParser parser;
+    auto solution = parser.parse_string(R"(
+[solution]
+name = Desktop
+configurations = Debug
+platforms = x64
+[project:Views]
+language = C#
+type = dll
+target_framework = net10.0-windows
+use_wpf = true
+sources = UI/View.xaml, UI/View.xaml.cs, UI/Panel.xaml, UI/Panel.cs, Data/View.cs, Data/View.xaml.cs
+)", gen.temp_dir.string());
+    REQUIRE(solution.projects.size() == 1);
+    const auto path = gen.temp_dir / "Views.csproj";
+    VcxprojGenerator generator;
+    REQUIRE(generator.generate_csproj(solution.projects.front(), solution, path.string()));
+    pugi::xml_document doc;
+    REQUIRE(doc.load_file(path.string().c_str()));
+    CHECK(doc.select_nodes("//Compile").size() == 4);
+    CHECK(doc.select_nodes("//Compile/DependentUpon").size() == 2);
+    CHECK(doc.select_node("//Compile[contains(@Include, 'UI')]/DependentUpon[.='View.xaml']"));
+    CHECK(doc.select_node("//Compile[contains(@Include, 'UI')]/DependentUpon[.='Panel.xaml']"));
+}
+
 TEST_CASE("C# projects preserve managed settings and references", "[csharp]") {
     GeneratedProject gen;
     gen.temp_dir = fs::temp_directory_path() / ("sighmake_csharp_" + generate_uuid());

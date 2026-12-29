@@ -85,20 +85,6 @@ std::string format_manifest(const Sections& sections) {
     return text.str();
 }
 
-bool write_if_changed(const fs::path& path, const std::string& content) {
-    {
-        std::ifstream in(fsio::io(path), std::ios::binary);
-        if (in) {
-            const std::string existing((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-            if (existing == content) return true;
-        }
-    }
-    std::ofstream out(fsio::io(path), std::ios::binary | std::ios::trunc);
-    if (!out) return false;
-    out << content;
-    return static_cast<bool>(out);
-}
-
 std::string read_head(const fs::path& file, size_t size) {
     std::ifstream in(fsio::io(file), std::ios::binary);
     if (!in) return {};
@@ -183,6 +169,22 @@ void sort_unique(std::vector<std::string>& entries) {
 }
 
 } // namespace
+
+bool write_if_changed(const fs::path& path, const std::string& content) {
+    {
+        std::ifstream in(fsio::io(path), std::ios::binary | std::ios::ate);
+        if (in && in.tellg() == std::streamoff(content.size())) {
+            std::string existing(content.size(), '\0');
+            in.seekg(0);
+            if (in.read(existing.data(), existing.size()) && existing == content) return true;
+        }
+    }
+    std::ofstream out(fsio::io(path), std::ios::binary | std::ios::trunc);
+    if (!out) return false;
+    out << content;
+    out.close();
+    return static_cast<bool>(out);
+}
 
 void record_generated_output(const fs::path& path) {
     const fs::path normalized = normalize_path(path);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "common/project_types.hpp"
+#include <unordered_map>
 
 namespace vcxproj {
 
@@ -27,6 +28,8 @@ private:
     struct ParseState {
         Solution* solution = nullptr;
         Project* current_project = nullptr;
+        // Includes can switch projects and reallocate both vectors. Store indices, not pointers.
+        std::vector<std::unordered_map<std::string, size_t>> source_indices;
         SourceFile* current_file = nullptr;
         std::string current_config;  // Track current [config:...] section
         std::vector<std::string> current_config_targets;  // Expanded cells of a wildcard [config:*|...] section
@@ -284,6 +287,7 @@ private:
     
     // Helper to find or create a source file entry
     SourceFile* find_or_create_source(const std::string& path, ParseState& state);
+    SourceFile* find_or_create_resolved_source(const std::string& absolute_path, ParseState& state);
 
     // Helper to process include directive
     void process_include(const std::string& include_path, ParseState& state);

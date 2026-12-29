@@ -54,8 +54,22 @@ static std::string adjust_command_paths(const std::string& command,
     return command;
 }
 
-// Helper function to make a path relative to the output directory
-static std::string make_relative_path(const std::string& file_path, const std::string& base_path) {
+// Reuse the output directory across items in a project. Keep the lexical fallback
+// for paths whose existing prefix cannot be resolved.
+struct ProjectDirectory {
+    fs::path lexical;
+    fs::path canonical;
+
+    explicit ProjectDirectory(fs::path output) {
+        if (!output.is_absolute()) output = fs::absolute(output);
+        lexical = output.lexically_normal().parent_path();
+        std::error_code ec;
+        auto resolved = fsio::weakly_canonical(lexical, ec);
+        if (!ec) canonical = resolved.lexically_normal();
+    }
+};
+
+static std::string make_relative_path(const std::string& file_path, const ProjectDirectory& directory) {
     if (file_path.find("$(") != std::string::npos || file_path.find("%(") != std::string::npos) {
         return file_path;
     }
@@ -66,7 +80,7 @@ static std::string make_relative_path(const std::string& file_path, const std::s
             (file_path.back() == '/' || file_path.back() == '\\');
 
         fs::path file(file_path);
-        fs::path base(base_path);
+        const fs::path* base = &directory.lexical;
 
         // Make both paths absolute and normalized. On Windows fs::absolute() normalizes
         // (GetFullPathNameW), but on POSIX it only prepends the working directory, so a
@@ -76,14 +90,7 @@ static std::string make_relative_path(const std::string& file_path, const std::s
         if (!file.is_absolute()) {
             file = fs::absolute(file);
         }
-        if (!base.is_absolute()) {
-            base = fs::absolute(base);
-        }
         file = file.lexically_normal();
-        base = base.lexically_normal();
-
-        // Get the directory containing the base file
-        base = base.parent_path();
 
         // Spell both sides the same way before the lexical comparison. The parser stores item
         // paths through fs::canonical() (long names on Windows, symlinks resolved on POSIX), but
@@ -94,19 +101,17 @@ static std::string make_relative_path(const std::string& file_path, const std::s
         // existing prefix and keeps the not-yet-created tail lexical.
         {
             std::error_code file_ec;
-            std::error_code base_ec;
             fs::path canonical_file = fsio::weakly_canonical(file, file_ec);
-            fs::path canonical_base = fsio::weakly_canonical(base, base_ec);
-            if (!file_ec && !base_ec && !canonical_file.empty() && !canonical_base.empty()) {
+            if (!file_ec && !canonical_file.empty() && !directory.canonical.empty()) {
                 file = canonical_file.lexically_normal();
-                base = canonical_base.lexically_normal();
+                base = &directory.canonical;
             }
         }
 
         // Check for different drives (Windows-specific)
         // If paths are on different drives, we cannot create a relative path
         // Return the absolute path instead
-        if (file.root_name() != base.root_name()) {
+        if (file.root_name() != base->root_name()) {
             std::string result = file.string();
             // Preserve trailing slash if original had one
             if (has_trailing_slash && !result.empty() && result.back() != '\\') {
@@ -117,8 +122,8 @@ static std::string make_relative_path(const std::string& file_path, const std::s
 
         // Calculate relative path without touching the filesystem. Some output
         // directories do not exist yet, and fs::relative() can fail on them.
-        fs::path relative = file.lexically_relative(base);
-        if (relative.empty() && file != base) {
+        fs::path relative = file.lexically_relative(*base);
+        if (relative.empty() && file != *base) {
             relative = file;
         }
 
@@ -134,6 +139,14 @@ static std::string make_relative_path(const std::string& file_path, const std::s
         return result;
     } catch (...) {
         // If anything fails, just return the original path
+        return file_path;
+    }
+}
+
+static std::string make_relative_path(const std::string& file_path, const std::string& base_path) {
+    try {
+        return make_relative_path(file_path, ProjectDirectory(base_path));
+    } catch (...) {
         return file_path;
     }
 }
@@ -542,15 +555,17 @@ bool VcxprojGenerator::generate_csproj(const Project& project, const Solution& s
         if (!cfg.out_dir.empty()) group.append_child("OutputPath").text() = resolve_dir(cfg.out_dir).c_str();
         if (!cfg.int_dir.empty()) group.append_child("IntermediateOutputPath").text() = resolve_dir(cfg.int_dir).c_str();
     }
+    const ProjectDirectory directory(output_path);
     auto files = root.append_child("ItemGroup");
-    // Index code-behind pairs so Foo.xaml.cs gets <DependentUpon>Foo.xaml</DependentUpon>.
-    std::set<std::string> xaml_basenames;
+    // Code-behind must point to a sibling, even if several folders contain Foo.xaml.
+    std::map<fs::path, std::string> xaml_files;
     for (const auto& src : project.sources) {
-        if (src.type == FileType::CSharpXaml)
-            xaml_basenames.insert(fs::path(src.path).stem().string());
+        if (src.type != FileType::CSharpXaml) continue;
+        fs::path path(src.path);
+        const auto filename = path.filename().string();
+        xaml_files.emplace(path.replace_extension(), filename);
     }
     for (const auto& src : project.sources) {
-        std::string ext = file_types::lowercase_extension(src.path);
         const char* item_name = nullptr;
         bool is_app_xaml = false;
         if (src.type == FileType::CSharpCompile) {
@@ -562,31 +577,28 @@ bool VcxprojGenerator::generate_csproj(const Project& project, const Solution& s
             item_name = "EmbeddedResource";
         } else if (src.type == FileType::None) {
             // Image/font assets used by windowed apps become WPF <Resource> items.
-            item_name = is_csharp_wpf_asset(ext) ? "Resource" : "None";
+            item_name = is_csharp_wpf_asset(file_types::lowercase_extension(src.path)) ? "Resource" : "None";
         } else {
             std::cerr << "Error: Unsupported source in C# project '" << project.name << "': " << src.path << "\n";
             return false;
         }
         auto item = files.append_child(item_name);
-        item.append_attribute("Include") = make_relative_path(src.path, output_path).c_str();
+        item.append_attribute("Include") = escape_msbuild_item(make_relative_path(src.path, directory)).c_str();
         if (src.type == FileType::CSharpXaml && !is_app_xaml) {
             auto gen = item.append_child("Generator");
             gen.text() = "MSBuild:Compile";
         }
-        if (src.type == FileType::CSharpCompile && ext == ".cs") {
-            std::string stem = fs::path(src.path).stem().string();
-            // Foo.xaml.cs -> strip trailing ".xaml" is already the stem; check parent name.
-            // A code-behind file is named <Base>.xaml.cs, whose stem is "<Base>.xaml".
-            std::string lower_stem = to_lower(stem);
-            const std::string suffix = ".xaml";
-            if (lower_stem.size() > suffix.size() &&
-                lower_stem.compare(lower_stem.size() - suffix.size(), suffix.size(), suffix) == 0) {
-                std::string base = stem.substr(0, stem.size() - suffix.size());
-                item.append_child("DependentUpon").text() = (base + ".xaml").c_str();
-            } else if (xaml_basenames.count(stem)) {
-                item.append_child("DependentUpon").text() = (stem + ".xaml").c_str();
+        if (!xaml_files.empty() && src.type == FileType::CSharpCompile) {
+            fs::path sibling(src.path);
+            // Both Foo.cs and Foo.xaml.cs can accompany Foo.xaml.
+            sibling.replace_extension();
+            if (to_lower(sibling.extension().string()) == ".xaml") sibling.replace_extension();
+            auto match = xaml_files.find(sibling);
+            if (match != xaml_files.end()) {
+                item.append_child("DependentUpon").text() = match->second.c_str();
             }
         }
+        if (src.settings.excluded.empty()) continue;
         std::string condition;
         for (const auto& [key, cfg] : project.configurations) {
             auto exclusion = src.settings.excluded.find(key);
@@ -669,7 +681,10 @@ bool VcxprojGenerator::generate_csproj(const Project& project, const Solution& s
     auto sdk_targets = root.append_child("Import");
     sdk_targets.append_attribute("Project") = "Sdk.targets";
     sdk_targets.append_attribute("Sdk") = "Microsoft.NET.Sdk";
-    const bool saved = doc.save_file(fsio::io(output_path).c_str(), "  ");
+    // MSBuild treats a newer project file as a compiler input change.
+    std::ostringstream xml;
+    doc.save(xml, "  ");
+    const bool saved = xml && write_if_changed(output_path, xml.str());
     if (saved) {
         record_generated_output(output_path);
         std::cout << "Note: " << fs::path(output_path).filename().string()
