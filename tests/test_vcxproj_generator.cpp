@@ -197,7 +197,8 @@ sources = Other.cs
     fs::last_write_time(path, fs::last_write_time(path) - std::chrono::hours(1));
     const auto previous = fs::last_write_time(path);
     REQUIRE(generator.generate_csproj(project, solution, path.string()));
-    CHECK(fs::last_write_time(path) == previous);
+    // Keep Catch2 from trying to stream libc++'s 128-bit file clock count.
+    CHECK((fs::last_write_time(path) == previous));
     project.target_framework = "net9.0";
     REQUIRE(generator.generate_csproj(project, solution, path.string()));
     CHECK(read_file(path).find("<TargetFramework>net9.0</TargetFramework>") != std::string::npos);
